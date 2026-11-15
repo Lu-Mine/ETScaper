@@ -252,7 +252,12 @@ def resolve_cdn_url(base_url: str, content_url: str) -> str:
     return base.rstrip("/") + suffix
 
 
-def download(url: str, timeout: int = 120) -> bytes:
+def download(url: str, timeout: int = 120, cancel=None) -> bytes:
+    """下载资源包；传入 cancel（threading.Event）时可在分块之间中断。
+
+    大包动辄十几 MB，旧实现要等整包落地才知道该不该继续；这里改成流式读取，
+    每 64 KB 检查一次取消标记，终止任务能立刻生效。
+    """
     host = "cdn.subject.ets100.com" if "cdn.subject.ets100.com" in url else "api.ets100.com"
     try:
         resp = _session.get(
@@ -260,12 +265,25 @@ def download(url: str, timeout: int = 120) -> bytes:
             headers={"Host": host, "User-Agent": "libcurl-agent/1.0", "Accept": "*/*"},
             timeout=timeout,
             verify=False,
+            stream=cancel is not None,
         )
     except requests.RequestException as exc:
         raise Ets100Error(f"下载失败：{exc}") from exc
     if resp.status_code != 200:
         raise Ets100Error(f"下载失败：HTTP {resp.status_code}")
-    return resp.content
+    if cancel is None:
+        return resp.content
+
+    chunks = bytearray()
+    try:
+        for chunk in resp.iter_content(chunk_size=65536):
+            if cancel.is_set():
+                raise Ets100Error("下载已终止")
+            if chunk:
+                chunks += chunk
+    finally:
+        resp.close()
+    return bytes(chunks)
 
 
 # ---------------------------------------------------------------------------

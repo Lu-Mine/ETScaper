@@ -14,12 +14,14 @@ import os
 import random
 import shutil
 import tempfile
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
-from . import auth, client, paper, scoring
+from . import auth, client, paper, scoring, tts
 from .client import Ets100Error, TokenExpired
 
 OFFICIAL_ABS_TOLERANCE = 0.05
@@ -37,13 +39,22 @@ STAGE_LABELS = [
     "[8/8] 正在核对云端作业成绩入库...",
 ]
 
-# App 里 `voice_mode=silent` 同款静音 mp3 占位
+# App 里 `voice_mode=silent` 同款静音 mp3 占位：TTS 不可用或未取到文本时兜底
 SILENT_MP3_STUB = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(32)
+TTS_WORKERS = 4
 
 
 
 class AutoCompleteError(Ets100Error):
     """可直接展示给用户的业务错误。"""
+
+
+class TaskCancelled(Exception):
+    """用户手动终止任务。"""
+
+    def __init__(self, message: str, payload: dict | None = None):
+        super().__init__(message)
+        self.payload = payload or {}
 
 
 @dataclass
@@ -116,11 +127,34 @@ ProgressFn = Callable[[int, int, str, int, int], None]
 
 
 class AutoCompleteEngine:
-    def __init__(self, state: auth.AuthState, state_path: str = "", work_dir: str = ""):
+    def __init__(
+        self,
+        state: auth.AuthState,
+        state_path: str = "",
+        work_dir: str = "",
+        cancel: threading.Event | None = None,
+        use_tts: bool = True,
+    ):
         self.state = state
         self.state_path = state_path
         self.work_dir = work_dir or tempfile.mkdtemp(prefix="ets100_auto_")
         self.diagnostics: dict = {}
+        self.cancel = cancel
+        self.use_tts = use_tts
+        self.tts_stats = {"generated": 0, "fallback": 0, "skipped": 0, "reason": ""}
+        self._packages: list[dict] = []
+        self._contents_total = 0
+
+    # ------------------------------------------------------------------
+    # 取消
+    # ------------------------------------------------------------------
+
+    def stopped(self) -> bool:
+        return bool(self.cancel and self.cancel.is_set())
+
+    def check_cancel(self, where: str = "", payload: dict | None = None) -> None:
+        if self.stopped():
+            raise TaskCancelled(f"任务已终止（{where}）" if where else "任务已终止", payload)
 
     # ------------------------------------------------------------------
     # 会话
@@ -136,19 +170,28 @@ class AutoCompleteEngine:
         return Session(token=token, parent_id=parent_id)
 
     def _renew(self, session: Session) -> str:
-        """token 过期：用保存的账号密码重新登录。"""
+        """token 过期：用保存的账号密码重新登录。
+
+        多任务并行时可能同时过期，重登和落盘都放在 token 锁里，避免互相覆盖。
+        """
         if not (self.state.phone and self.state.password):
             raise AutoCompleteError("登录态已失效，且没有保存账号密码，无法自动重新登录")
-        try:
-            token = auth.login_with_fallback(
-                self.state.phone, self.state.password, self.state.device_code
-            )
-        except Ets100Error as exc:
-            raise AutoCompleteError(f"E听说登录已过期，请重新登录后再试（{exc}）") from exc
-        session.token = token
-        self.state.token = token
-        self.state.save(self.state_path)
-        return token
+        with auth.token_guard():
+            # 别的线程可能已经刷过了，直接用新 token 请求一次即可
+            current = self.state.token
+            if current and current != session.token:
+                session.token = current
+                return current
+            try:
+                token = auth.login_with_fallback(
+                    self.state.phone, self.state.password, self.state.device_code
+                )
+            except Ets100Error as exc:
+                raise AutoCompleteError(f"E听说登录已过期，请重新登录后再试（{exc}）") from exc
+            session.token = token
+            self.state.token = token
+            self.state.save(self.state_path)
+            return token
 
     def _call(self, session: Session, fn: Callable[[str], dict]) -> dict:
         try:
@@ -415,6 +458,249 @@ class AutoCompleteEngine:
         return delta < -material
 
     # ------------------------------------------------------------------
+    # TTS 音频
+    # ------------------------------------------------------------------
+
+    def prefetch_tts(self, questions: list, stage: ProgressFn | None = None) -> dict[int, bytes]:
+        """并发合成口语题音频，返回 下标 → MP3 字节。
+
+        合成失败的题留空，上传时回退静音占位：分数由 `sync-v2` 直接报，
+        音频只是过格式与时长检查的载体，不能因为它让整卷失败。
+        """
+        audio: dict[int, bytes] = {}
+        if not self.use_tts:
+            self.tts_stats["reason"] = "已关闭"
+            return audio
+        if not tts.available():
+            self.tts_stats["reason"] = "edge-tts 未安装"
+            return audio
+
+        targets: list[tuple[int, str]] = []
+        for index, question in enumerate(questions):
+            is_choose = scoring.classify_question_type(
+                str(getattr(question, "category", "") or ""),
+                str(getattr(question, "type_name", "") or ""),
+                list(getattr(question, "options", []) or []),
+            )[1]
+            if is_choose:
+                self.tts_stats["skipped"] += 1
+                continue
+            text = tts.normalize(
+                str(getattr(question, "tts_text", "") or "")
+                or str(getattr(question, "question_text", "") or "")
+            )
+            if not text:
+                self.tts_stats["skipped"] += 1
+                continue
+            targets.append((index, text))
+
+        if not targets:
+            return audio
+
+        total = len(targets)
+        done = 0
+        with ThreadPoolExecutor(max_workers=TTS_WORKERS) as pool:
+            futures = {pool.submit(tts.synthesize, text): index for index, text in targets}
+            pending = set(futures)
+            while pending:
+                if self.stopped():
+                    for future in pending:
+                        future.cancel()
+                    raise TaskCancelled("任务已终止（语音合成阶段）")
+                finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    index = futures[future]
+                    try:
+                        payload = future.result()
+                    except Exception:  # noqa: BLE001
+                        payload = None
+                    if payload:
+                        audio[index] = payload
+                        self.tts_stats["generated"] += 1
+                    else:
+                        self.tts_stats["fallback"] += 1
+                    done += 1
+                    if stage:
+                        stage(
+                            2,
+                            int(28 + 20 * done / max(1, total)),
+                            f"[3/8] 正在合成语音 {done}/{total}",
+                            done,
+                            total,
+                        )
+
+        self.tts_stats["reason"] = tts.disabled_reason()
+        return audio
+
+    # ------------------------------------------------------------------
+    # 缺题诊断
+    # ------------------------------------------------------------------
+
+    def build_diagnostics(
+        self,
+        homework: dict,
+        paper_result: paper.Paper,
+        questions: list,
+    ) -> dict:
+        """把「期望的大题」与「实际解析出的大题」逐项对齐。
+
+        期望来自官方模板 res.json（exam_type_list），实际来自解析结果按
+        section_caption 聚合。缺哪个大题、少几题、少几分，一眼可见。
+        """
+        expected: list[dict] = []
+        res_json = paper_result.res_json or {}
+        try:
+            sections = paper.template_sections(res_json)
+        except Exception:
+            sections = []
+        # 同一个大题名在官方模板里可能拆成多个 section（北京初中「听后选择」= st2/st3/st4），
+        # 解析侧又是按标题合并的，所以期望值也必须先按大题名合并，否则会误报「多题 + 缺题」。
+        for section in sections:
+            points = [value for value in section.points if value is not None]
+            name = section.title or section.structure or f"大题{section.order}"
+            count = len(section.question_numbers) or len(points)
+            existing = next((item for item in expected if item["name"] == name), None)
+            if existing is None:
+                expected.append(
+                    {
+                        "name": name,
+                        "structure": section.structure,
+                        "count": count,
+                        "score": round(sum(points), 2) if points else None,
+                    }
+                )
+            else:
+                existing["count"] += count
+                if points:
+                    existing["score"] = round(
+                        float(existing["score"] or 0.0) + sum(points), 2
+                    )
+
+        actual: list[dict] = []
+        by_caption: dict[str, dict] = {}
+        for question in questions:
+            caption = str(getattr(question, "section_caption", "") or "") or str(
+                getattr(question, "type_name", "") or ""
+            )
+            row = by_caption.get(caption)
+            if row is None:
+                row = {
+                    "name": caption or "未命名题型",
+                    "structure": str(getattr(question, "category", "") or ""),
+                    "count": 0,
+                    "score": 0.0,
+                }
+                by_caption[caption] = row
+                actual.append(row)
+            row["count"] += 1
+            try:
+                row["score"] += float(getattr(question, "point", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                pass
+        for row in actual:
+            row["score"] = round(row["score"], 2)
+
+        rows: list[dict] = []
+        unmatched_actual = list(actual)
+        for item in expected:
+            match = next(
+                (row for row in unmatched_actual if row["name"] == item["name"]), None
+            )
+            if match is None and item["structure"]:
+                match = next(
+                    (
+                        row
+                        for row in unmatched_actual
+                        if row["structure"] and row["structure"] == item["structure"]
+                    ),
+                    None,
+                )
+            if match is not None:
+                unmatched_actual.remove(match)
+            got = int(match["count"]) if match else 0
+            rows.append(
+                {
+                    "name": item["name"],
+                    "structure": item["structure"] or (match or {}).get("structure", ""),
+                    "expected_count": int(item["count"]),
+                    "actual_count": got,
+                    "expected_score": item["score"],
+                    "actual_score": round(float((match or {}).get("score") or 0.0), 2),
+                    "status": (
+                        "ok"
+                        if got and got == int(item["count"])
+                        else ("缺题" if got else "整个大题缺失")
+                        if got < int(item["count"])
+                        else "多题"
+                    ),
+                }
+            )
+        for row in unmatched_actual:
+            rows.append(
+                {
+                    "name": row["name"],
+                    "structure": row["structure"],
+                    "expected_count": 0,
+                    "actual_count": int(row["count"]),
+                    "expected_score": None,
+                    "actual_score": row["score"],
+                    "status": "模板外题型",
+                }
+            )
+
+        # 每个资源包是否真的产出了题目：按 content.json 的 info.stid 对 entity_id
+        produced = {str(getattr(question, "entity_id", "") or "") for question in questions}
+        packages = []
+        for package in self._packages:
+            entity = str(package.get("entity_id") or "")
+            packages.append(
+                {
+                    "dir": package.get("dir", ""),
+                    "structure": package.get("structure", ""),
+                    "entity_id": entity,
+                    "parsed": bool(entity) and entity in produced,
+                }
+            )
+
+        missing_questions = sum(
+            max(0, row["expected_count"] - row["actual_count"]) for row in rows
+        )
+        missing_sections = [
+            row["name"]
+            for row in rows
+            if row["status"] in ("整个大题缺失", "缺题")
+        ]
+        extra_questions = sum(
+            max(0, row["actual_count"] - row["expected_count"]) for row in rows
+        )
+        if not rows:
+            summary = "未拿到官方模板，题量无法与官方对账"
+        elif not missing_questions and not extra_questions:
+            summary = "题量与官方模板一致"
+        else:
+            parts = []
+            if missing_questions:
+                parts.append(f"比官方模板少 {missing_questions} 题：" + "、".join(missing_sections))
+            if extra_questions:
+                parts.append(f"比官方模板多 {extra_questions} 题")
+            summary = "；".join(parts)
+        unparsed = [pkg["dir"] for pkg in packages if not pkg["parsed"]]
+
+        return {
+            "packages": packages,
+            "package_count": len(packages),
+            "contents_count": self._contents_total,
+            "unparsed_packages": unparsed,
+            "template": "已命中" if res_json else "未找到",
+            "engine_area": homework.get("engine_area") or "",
+            "sections": rows,
+            "missing_questions": missing_questions,
+            "missing_sections": missing_sections,
+            "summary": summary,
+            "tts": dict(self.tts_stats),
+        }
+
+    # ------------------------------------------------------------------
     # 逐题上传产物
     # ------------------------------------------------------------------
 
@@ -426,6 +712,7 @@ class AutoCompleteEngine:
         ise: float,
         is_choose: bool,
         index: int,
+        audio: bytes | None = None,
     ) -> dict:
         result = {
             "upload_file_id": "",
@@ -433,6 +720,7 @@ class AutoCompleteEngine:
             "detail_file_id": "",
             "detail_file_url": "",
         }
+        self.check_cancel("上传作答文件前")
 
         try:
             body = client.post("m/file/pre-upload", client.common_params(token))
@@ -454,7 +742,7 @@ class AutoCompleteEngine:
                     policy=str(config.get("policy") or ""),
                     signature=str(config.get("signature") or ""),
                     callback=str(config.get("callback") or ""),
-                    content=SILENT_MP3_STUB,
+                    content=audio or SILENT_MP3_STUB,
                 )
             except Ets100Error:
                 pass
@@ -505,6 +793,7 @@ class AutoCompleteEngine:
         on_stage: ProgressFn | None = None,
     ) -> dict:
         stage = on_stage or (lambda *args: None)
+        self.check_cancel("启动前")
         session = self.resolve_session()
 
         stage(0, 5, STAGE_LABELS[0], 0, 0)
@@ -515,6 +804,7 @@ class AutoCompleteEngine:
         questions = list(paper_result.questions)
         if not questions:
             raise AutoCompleteError("作业解析后没有任何题目，请确认该作业包含可作答的题型")
+        self.check_cancel("解析完成后")
 
         resource_id = homework.get("resource_id") or "58"
         set_type = int(homework.get("set_type") or 0)
@@ -613,6 +903,7 @@ class AutoCompleteEngine:
 
         # ppr-res：非 PK / 非模拟卷才有
         if not is_pk_or_vocab and questions:
+            self.check_cancel("绑定题目顺序前")
             batch = [
                 {"entity_id": str(getattr(q, "entity_id", "") or ""), "order": index}
                 for index, q in enumerate(questions)
@@ -627,6 +918,11 @@ class AutoCompleteEngine:
             except Ets100Error:
                 pass
 
+        # ── TTS：先并发合成口语题音频，再进提交循环 ──
+        stage(2, 22, "[3/8] 正在合成语音...", 0, 0)
+        audio_by_index = self.prefetch_tts(questions, stage)
+        self.check_cancel("语音合成完成后")
+
         # ── 逐题 sync-v2 ──
         actual_set_id = homework.get("set_id") or homework["id"]
         homework_id_value = _homework_id_value(homework["id"])
@@ -637,6 +933,15 @@ class AutoCompleteEngine:
         question_results: list[dict] = []
 
         for index, question in enumerate(questions):
+            # 一旦动过 sync-v2，服务端就已经记账；终止要如实告诉用户进度到哪
+            self.check_cancel(
+                f"第 {index + 1} 题提交前",
+                {
+                    "synced": len(question_results),
+                    "total": len(questions),
+                    "note": "已提交的题目已写入官方记录，未上报总分",
+                },
+            )
             q_point = full_points.points[index] if index < len(full_points.points) else 0.0
             q_score = ise_scores[index] if index < len(ise_scores) else 5.0
             awarded = awarded_scores[index] if index < len(awarded_scores) else round2(q_point)
@@ -679,6 +984,7 @@ class AutoCompleteEngine:
                 ise=q_score,
                 is_choose=is_choose,
                 index=index,
+                audio=audio_by_index.get(index),
             )
 
             sync_order = _resolve_sync_order(index, question, official_orders, section_wise_orders)
@@ -736,7 +1042,7 @@ class AutoCompleteEngine:
 
             stage(
                 3,
-                int(25 + 55 * (index + 1) / max(1, len(questions))),
+                int(48 + 37 * (index + 1) / max(1, len(questions))),
                 f"[4/8] 正在处理第 {index + 1}/{len(questions)} 题: "
                 + (str(getattr(question, "question_text", "") or "")[:24]
                    or str(getattr(question, "type_name", "") or "")),
@@ -745,6 +1051,7 @@ class AutoCompleteEngine:
             )
 
         # ── 上报总分 ──
+        self.check_cancel("上报总分前")
         ledger = self.build_ledger(question_results, full_points.points)
         recorded_total = round2(sum(ledger.recorded_contributions))
         drift = max(
@@ -871,6 +1178,8 @@ class AutoCompleteEngine:
             "official_use_time": readback.use_time,
             "official_submit_time": readback.submit_time,
             "completed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "tts": dict(self.tts_stats),
+            "diagnostics": self.diagnostics,
             "question_results": question_results,
         }
 
@@ -903,6 +1212,7 @@ class AutoCompleteEngine:
         base_url = homework.get("base_url") or client.CDN_BASE_URL
         contents = homework.get("contents") or []
         questions: list = []
+        self._contents_total = len(contents)
         # 官方模板包 res.json：逐题分值、题型名、题号顺序的权威来源。
         # 有了它就不需要把卷面分往题数上摊平了（上海卷 1 分题、1.5 分题混排全靠这份表）。
         res_json = self.fetch_template_res(homework)
@@ -917,13 +1227,16 @@ class AutoCompleteEngine:
         os.makedirs(dest, exist_ok=True)
 
         for index, content in enumerate(contents):
+            self.check_cancel(f"下载第 {index + 1}/{len(contents)} 个资源包前")
             url = content.get("url") or ""
             if not url:
                 continue
             full_url = client.resolve_cdn_url(base_url, url)
             try:
-                data = client.download(full_url)
+                data = client.download(full_url, cancel=self.cancel)
             except Ets100Error as exc:
+                if self.stopped():
+                    raise TaskCancelled("任务已终止（下载资源包）") from exc
                 raise AutoCompleteError(f"下载作业资源失败：{exc}") from exc
             # 云端每份资源包解压后是「平铺的一个大题包」：content.json + info.json +
             # material/。同名文件会互相覆盖，所以每份必须落在自己的子目录里。
@@ -944,28 +1257,30 @@ class AutoCompleteEngine:
         if not os.listdir(dest):
             raise AutoCompleteError("下载到的资源包里没有任何文件")
 
-        # 诊断信息：让「预览」能直接看出解析了多少个包、每个包是什么题型，
-        # 少了或多了都能一眼定位，不用再靠猜。
-        packages = []
+        # 记录每个包的题型与 entity_id：解析完之后用它判断哪些包没有产出题目。
+        self._packages = []
         for name in sorted(os.listdir(dest)):
             pkg_dir = os.path.join(dest, name)
             if not os.path.isdir(pkg_dir):
                 continue
             structure = ""
+            entity_id = ""
             content_path = os.path.join(pkg_dir, "content.json")
             if os.path.exists(content_path):
                 try:
                     with open(content_path, "r", encoding="utf-8") as fh:
-                        structure = str(json.load(fh).get("structure_type") or "")
+                        payload = json.load(fh)
+                    structure = str(payload.get("structure_type") or "")
+                    info = payload.get("info") or {}
+                    if isinstance(info, dict):
+                        entity_id = str(
+                            info.get("stid") or info.get("real_id") or info.get("entity_id") or ""
+                        )
                 except Exception:
                     structure = ""
-            packages.append({"dir": name, "structure": structure})
-        self.diagnostics = {
-            "packages": packages,
-            "package_count": len(packages),
-            "template": "已命中" if res_json else "未找到",
-            "engine_area": homework.get("engine_area") or "",
-        }
+            self._packages.append(
+                {"dir": name, "structure": structure, "entity_id": entity_id}
+            )
 
         try:
             # paper_00 / paper_01 ... 每个都已经是包根，解析器把 dest 下的
@@ -995,6 +1310,8 @@ class AutoCompleteEngine:
                 result.questions = paper.generate_questions(result)
             except Exception:
                 pass
+
+        self.diagnostics = self.build_diagnostics(homework, result, result.questions)
         return result
 
 

@@ -161,6 +161,46 @@
   .hide { display: none !important; }
   .muted { color: var(--ink-3); font-size: 12.5px; }
   code { font-family: var(--mono); font-size: 12px; }
+
+  .task {
+    display: grid; grid-template-columns: 1fr auto; gap: 10px;
+    padding: 11px 13px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--panel-2);
+    align-items: center;
+  }
+  .task + .task { margin-top: 8px; }
+  .task .name { font-size: 13px; font-weight: 550; }
+  .task .meta { font-size: 11.5px; color: var(--ink-3); font-family: var(--mono); margin-top: 3px; }
+  .task .bar { margin-top: 7px; }
+  .task .stage-txt { font-size: 11.5px; color: var(--ink-2); margin-top: 6px; }
+  .task button { padding: 6px 12px; font-size: 12.5px; }
+  .task.done .name::after { content: " · 完成"; color: var(--ok); font-weight: 500; }
+  .task.error .name::after { content: " · 失败"; color: var(--err); font-weight: 500; }
+  .task.stopped .name::after { content: " · 已终止"; color: var(--warn); font-weight: 500; }
+
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button {
+    border: none; border-radius: 0; background: var(--panel-2);
+    color: var(--ink-2); padding: 8px 14px; font-size: 13px;
+  }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); }
+
+  .q.simple .text, .q.simple .opt { display: none; }
+  .q.simple { padding: 8px 0; }
+
+  .check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2); }
+  .check input { width: 15px; height: 15px; accent-color: var(--accent); }
+
+  .diag { margin: 0 0 14px; }
+  .diag .line { font-size: 12.5px; color: var(--ink-2); }
+  .diag .bad { color: var(--err); }
+  .badge {
+    font-size: 11px; padding: 1px 7px; border-radius: 99px;
+    border: 1px solid var(--line); color: var(--ink-2);
+  }
+  .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+  .badge.bad { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, var(--line)); }
+  .badge.odd { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
 </style>
 </head>
 <body>
@@ -217,19 +257,27 @@
           <div class="field-row">
             <label for="ratio">目标得分率</label>
             <input id="ratio" type="number" min="10" max="95" step="1" value="95" style="width:88px">
-            <span class="muted">%（上限 95，越高越难与真实作答区分）</span>
+            <span class="muted">%（上限 95）</span>
+          </div>
+          <div class="field-row">
+            <label class="check">
+              <input type="checkbox" id="tts" checked>
+              口语题用 TTS 合成真实语音
+            </label>
           </div>
           <div class="field-row">
             <button id="btnParse">预览题目与答案</button>
             <button class="primary" id="btnAuto">开始自动完成</button>
-            <button id="btnStop" class="hide">终止</button>
           </div>
-          <div class="bar"><i id="bar"></i></div>
-          <div class="stage" id="stage"></div>
           <div class="note err hide" id="errBox"></div>
           <div class="note warn" style="margin-top:14px">
             自动完成会以你的账号真实提交，并改写该作业在官方服务端的成绩。提交后不可恢复。
           </div>
+        </div>
+
+        <div class="card hide" id="tasksCard">
+          <h2>任务</h2>
+          <div id="taskList"></div>
         </div>
 
         <div class="card hide" id="resultCard"></div>
@@ -261,7 +309,9 @@ const api = async (path, options = {}) => {
 let currentStatus = '1';
 let selected = null;
 let homeworks = [];
+let tasks = [];
 let pollTimer = null;
+let simpleMode = false;
 
 // ---------------- 登录 ----------------
 
@@ -276,6 +326,9 @@ async function refreshState() {
       ? `已登录 <b>${escapeHtml(acc.name || state.phone)}</b> · ${escapeHtml(acc.class_name || '')}`
       : `已登录 <b>${escapeHtml(state.phone || '')}</b>`;
     await loadHomeworks(currentStatus);
+    await refreshTasks().catch(() => {});
+    const busy = tasks.some(t => t.state === 'running' || t.state === 'stopping');
+    if (busy) schedulePoll();
   } else {
     $('loginCard').classList.remove('hide');
     $('main').classList.add('hide');
@@ -317,8 +370,10 @@ $('logout').addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' });
   selected = null;
   homeworks = [];
+  tasks = [];
   $('detailCard').innerHTML = '<h2>选择一份作业</h2><div class="muted">左侧列表里点一份作业，这里会显示题目与答案，并可执行自动完成。</div>';
   $('runCard').classList.add('hide');
+  $('tasksCard').classList.add('hide');
   $('resultCard').classList.add('hide');
   await refreshState();
 });
@@ -381,14 +436,19 @@ function selectHomework(hw, el) {
   $('runCard').classList.remove('hide');
   $('resultCard').classList.add('hide');
   $('errBox').classList.add('hide');
-  setProgress(0, '');
+  renderTasks();
+  updateButtons();
+  // 优先回放这份作业最近一条有结果的任务（done 或 stopped），没有就留空
+  const finished = activeTasks()
+    .filter(t => ['done', 'stopped'].includes(t.state) && t.result)
+    .slice(-1)[0];
+  if (finished) renderResult(finished);
 }
 
 // ---------------- 任务 ----------------
 
-function setProgress(pct, label) {
-  $('bar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  $('stage').textContent = label || '';
+function activeTasks() {
+  return tasks.filter(t => t.homework_id === (selected && selected.id));
 }
 
 async function startTask(kind) {
@@ -398,31 +458,25 @@ async function startTask(kind) {
     const ratio = Math.max(0.1, Math.min(0.95, Number($('ratio').value || 95) / 100));
     if (!confirm(`将对「${selected.name}」执行自动完成并真实提交，目标得分率 ${(ratio * 100).toFixed(0)}%。继续？`)) return;
     payload.ratio = ratio;
+    payload.tts = $('tts').checked;
   }
   $('errBox').classList.add('hide');
   $('resultCard').classList.add('hide');
   $('btnParse').disabled = true;
   $('btnAuto').disabled = true;
-  $('btnStop').classList.remove('hide');
-  setProgress(2, kind === 'auto' ? '已启动自动完成…' : '正在下载并解析试卷…');
 
   try {
-    await api(kind === 'auto' ? '/api/auto' : '/api/parse', {
+    const res = await api(kind === 'auto' ? '/api/auto' : '/api/parse', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    poll();
+    await refreshTasks(res.task_id);
+    schedulePoll();
   } catch (err) {
-    finish();
+    $('btnParse').disabled = false;
+    $('btnAuto').disabled = false;
     showError(err.message);
   }
-}
-
-function finish() {
-  $('btnParse').disabled = false;
-  $('btnAuto').disabled = false;
-  $('btnStop').classList.add('hide');
-  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
 }
 
 function showError(message) {
@@ -430,37 +484,116 @@ function showError(message) {
   $('errBox').classList.remove('hide');
 }
 
+function schedulePoll() {
+  if (pollTimer) return;
+  pollTimer = setTimeout(poll, 700);
+}
+
 async function poll() {
+  pollTimer = null;
   try {
-    const task = await api('/api/task');
-    if (task.state === 'running') {
-      setProgress(task.progress || 0, task.label || '');
-      pollTimer = setTimeout(poll, 700);
-      return;
-    }
-    finish();
-    if (task.state === 'error') {
-      setProgress(0, task.label || '失败');
-      showError(task.error || '未知错误');
-      return;
-    }
-    if (task.state === 'done') {
-      setProgress(100, task.label || '完成');
-      renderResult(task);
-      await loadHomeworks(currentStatus);
-    }
+    await refreshTasks();
   } catch (err) {
-    finish();
     showError(err.message);
+    return;
+  }
+  const busy = tasks.some(t => t.state === 'running' || t.state === 'stopping');
+  if (busy) schedulePoll();
+}
+
+async function refreshTasks(preferId) {
+  const data = await api('/api/tasks');
+  tasks = data.tasks || [];
+  renderTasks();
+  updateButtons();
+  const target = (preferId && tasks.find(t => t.id === preferId))
+    || tasks.filter(t => t.homework_id === (selected && selected.id)).slice(-1)[0];
+  if (target && ['done', 'error', 'stopped'].includes(target.state)) {
+    renderResult(target);
+  }
+  if (target && target.state === 'done' && target.kind === 'auto') {
+    // 提交成功会让官方分数变化，顺手刷新一下列表
+    loadHomeworks(currentStatus).catch(() => {});
   }
 }
 
+function updateButtons() {
+  const busy = activeTasks().some(t => t.state === 'running' || t.state === 'stopping');
+  $('btnParse').disabled = !selected;
+  $('btnAuto').disabled = !selected;
+  $('tasksCard').classList.toggle('hide', !activeTasks().length);
+}
+
+function renderTasks() {
+  const list = $('taskList');
+  const mine = activeTasks();
+  if (!mine.length) {
+    list.innerHTML = '';
+    return;
+  }
+  list.innerHTML = mine.map(task => {
+    const pct = Math.max(0, Math.min(100, task.progress || 0));
+    const running = task.state === 'running' || task.state === 'stopping';
+    const label = task.kind === 'auto' ? '自动完成' : '预览解析';
+    const stop = running
+      ? `<button class="danger" data-stop="${task.id}">终止</button>`
+      : (task.result ? `<button data-export="${task.id}">导出 TXT</button>` : '');
+    const errLine = task.state === 'error' && task.error
+      ? `<div class="stage-txt" style="color:var(--err)">${escapeHtml(task.error)}</div>` : '';
+    const stopLine = task.state === 'stopped' && task.label
+      ? `<div class="stage-txt" style="color:var(--warn)">${escapeHtml(task.label)}</div>` : '';
+    return `<div class="task ${task.state}">
+      <div>
+        <div class="name">${label} · ${escapeHtml(task.homework_name || '')}</div>
+        <div class="meta">${running ? `${pct}%` : escapeHtml(task.state === 'done' ? '已完成' : task.state === 'error' ? '失败' : '已终止')}</div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="stage-txt">${escapeHtml(task.label || '')}</div>
+        ${errLine}${stopLine}
+      </div>
+      <div>${stop}</div>
+    </div>`;
+  }).join('');
+
+  list.querySelectorAll('[data-stop]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      await api(`/api/stop?task_id=${encodeURIComponent(btn.dataset.stop)}`, { method: 'POST' });
+      schedulePoll();
+    });
+  });
+  list.querySelectorAll('[data-export]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      window.location.href = `/api/export?task_id=${encodeURIComponent(btn.dataset.export)}`;
+    });
+  });
+}
+
+function diagnoseBlock(diagnostics) {
+  if (!diagnostics) return '';
+  const rows = diagnostics.sections || [];
+  if (!rows.length && !diagnostics.summary) return '';
+  const lines = rows.map(row => {
+    const cls = row.status === 'ok' ? 'ok' : row.status === '模板外题型' ? 'odd' : 'bad';
+    const expect = row.expected_count ? `${row.actual_count}/${row.expected_count} 题` : `${row.actual_count} 题`;
+    return `<span class="badge ${cls}">${escapeHtml(row.status)}</span> ${escapeHtml(row.name)} · ${expect}`;
+  });
+  const summaryClass = diagnostics.missing_questions ? 'bad' : '';
+  return `<div class="diag">
+    <div class="line ${summaryClass}">${escapeHtml(diagnostics.summary || '')}</div>
+    ${diagnostics.unparsed_packages && diagnostics.unparsed_packages.length
+      ? `<div class="line bad">未产出题目：${escapeHtml(diagnostics.unparsed_packages.join('、'))}</div>` : ''}
+    <div class="line" style="margin-top:6px">${lines.join('<br>')}</div>
+  </div>`;
+}
+
 function renderResult(task) {
+  if (!task || !task.result) return;
   const card = $('resultCard');
   const r = task.result;
-  if (!r) return;
   card.classList.remove('hide');
+
   if (task.kind === 'parse') {
+    const simple = simpleMode;
     card.innerHTML = `
       <h2>题目与答案</h2>
       <div class="stat">
@@ -469,12 +602,20 @@ function renderResult(task) {
         <div>资源包<b>${r.diagnostics ? r.diagnostics.package_count : '?'}</b></div>
         <div>地区<b>${escapeHtml(r.region || '通用')}</b></div>
       </div>
-      ${r.diagnostics && r.diagnostics.packages && r.diagnostics.packages.length ? `
-      <div class="muted" style="margin-bottom:14px">
-        识别到的资源包题型：${r.diagnostics.packages.map(x => escapeHtml(x.structure || '未知')).join(' · ')}
-      </div>` : ''}
-      <div>${r.questions.map(q => `
-        <div class="q">
+      ${diagnoseBlock(r.diagnostics)}
+      <div class="field-row" style="margin-bottom:10px">
+        <div class="seg">
+          <button data-view="full" class="${simple ? '' : 'on'}">完整</button>
+          <button data-view="simple" class="${simple ? 'on' : ''}">简洁</button>
+        </div>
+        <button data-export="${task.id}">导出 TXT</button>
+      </div>
+      <div id="qList">${(r.questions || []).map(q => {
+        const answers = (q.answers || []).map(a => escapeHtml(a)).join(' / ');
+        const answerLine = q.choose
+          ? `<div class="ans"><span>答案</span> ${escapeHtml(q.choose)}${answers ? ` <span>· 参考</span> ${answers}` : ''}</div>`
+          : (answers ? `<div class="ans"><span>参考</span> ${answers}</div>` : '');
+        return `<div class="q ${simple ? 'simple' : ''}">
           <div class="head">
             <span class="idx">${q.order + 1}</span>
             <span class="type">${escapeHtml(q.type_name || q.category)}</span>
@@ -482,9 +623,19 @@ function renderResult(task) {
           </div>
           <div class="text">${escapeHtml(q.question_text || '')}</div>
           ${q.options && q.options.length ? `<div class="opt">${q.options.map(o => escapeHtml(o)).join(' &nbsp; ')}</div>` : ''}
-          ${q.choose ? `<div class="ans"><span>答案</span> ${escapeHtml(q.choose)}</div>` : ''}
-          ${q.answers && q.answers.length ? `<div class="ans"><span>参考</span> ${q.answers.map(a => escapeHtml(a)).join(' / ')}</div>` : ''}
-        </div>`).join('')}
+          ${answerLine}
+        </div>`;
+      }).join('')}</div>`;
+    bindResultControls(task);
+    return;
+  }
+
+  if (r.cancelled) {
+    card.innerHTML = `
+      <h2>已终止</h2>
+      <div class="note warn">
+        已提交 ${r.synced || 0}/${r.total || 0} 题，未上报总分。官方记录里可能残留这部分逐题作答，
+        重新执行一次自动完成会用同一份载荷覆盖它。
       </div>`;
     return;
   }
@@ -497,6 +648,7 @@ function renderResult(task) {
       <td class="num">${fmt(q.awarded_score)} / ${fmt(q.max_score)}</td>
       <td class="num">${fmt(q.ise_score)}</td>
     </tr>`).join('');
+  const ttsInfo = r.tts || {};
 
   card.innerHTML = `
     <h2>提交结果</h2>
@@ -506,23 +658,42 @@ function renderResult(task) {
       <div>官方分数<b>${r.official_point === null || r.official_point === undefined ? '未回读到' : fmt(r.official_point)}</b></div>
       <div>用时<b>${r.use_time} 秒</b></div>
     </div>
-    <div class="muted" style="margin-bottom:12px">
+    <div class="muted" style="margin-bottom:10px">
       ${escapeHtml(r.homework_name)} · 完成于 ${escapeHtml(r.completed_at)}
       ${r.official_submit_time ? ` · 官方提交时间 ${escapeHtml(r.official_submit_time)}` : ''}
+      ${ttsInfo.generated !== undefined
+        ? ` · 语音合成 ${ttsInfo.generated} 条${ttsInfo.fallback ? `（${ttsInfo.fallback} 条回退静音）` : ''}`
+        : ''}
     </div>
+    <div class="field-row" style="margin-bottom:10px">
+      <button data-export="${task.id}">导出 TXT</button>
+    </div>
+    ${diagnoseBlock(r.diagnostics)}
     <table>
       <thead><tr><th>#</th><th>题型</th><th>题干</th><th>得分</th><th>ISE</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
+  bindResultControls(task);
+}
+
+function bindResultControls(task) {
+  const card = $('resultCard');
+  card.querySelectorAll('[data-export]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      window.location.href = `/api/export?task_id=${encodeURIComponent(btn.dataset.export)}`;
+    });
+  });
+  card.querySelectorAll('[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      simpleMode = btn.dataset.view === 'simple';
+      card.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === btn.dataset.view));
+      card.querySelectorAll('.q').forEach(node => node.classList.toggle('simple', simpleMode));
+    });
+  });
 }
 
 $('btnParse').addEventListener('click', () => startTask('parse'));
 $('btnAuto').addEventListener('click', () => startTask('auto'));
-$('btnStop').addEventListener('click', async () => {
-  await api('/api/stop', { method: 'POST' });
-  finish();
-  setProgress(0, '已终止');
-});
 
 // ---------------- 工具 ----------------
 

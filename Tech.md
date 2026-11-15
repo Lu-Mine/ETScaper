@@ -14,12 +14,13 @@
 
 | 层 | 文件 | 职责 |
 |---|---|---|
-| 协议层 | `backend/ets100/client.py` | 签名、POST、CDN 下载、OSS 直传、ZIP 密码推导 |
-| 业务层 | `backend/ets100/auth.py` | 登录、设备绑定、父账户、作业列表 |
+| 协议层 | `backend/ets100/client.py` | 签名、POST、CDN 流式下载（可中断）、OSS 直传、ZIP 密码推导 |
+| 业务层 | `backend/ets100/auth.py` | 登录、设备绑定、父账户、作业列表、共享 token 锁 |
 | 解析层 | `backend/ets100/paper.py` | 试卷包 → 题目 / 答案 / 题型 / 分值 |
 | 计算层 | `backend/ets100/scoring.py` | 分数分配与配平、评分 XML、官方分值表映射 |
-| 编排层 | `backend/ets100/engine.py` | 自动完成主流程 |
-| 接口层 | `backend/app.py` | 7 个 HTTP 接口 + 后台任务 |
+| 语音层 | `backend/ets100/tts.py` | edge-tts 合成口语作答音频（内存缓存、失败回退静音） |
+| 编排层 | `backend/ets100/engine.py` | 自动完成主流程、缺题对账、TTS 预取、协作式取消 |
+| 接口层 | `backend/app.py` | 9 个 HTTP 接口 + 多任务表 + TXT 导出 |
 | 界面层 | `frontend/index.html` | 单页操作台，零构建、零依赖 |
 
 ---
@@ -396,16 +397,21 @@ score_rate = round(final_score / paper_total * 1_000_000)   # 95% → 950000
 ```
 m/file/pre-upload          → upload_file_id
 system/oss-config(audio)   → OSS 直传配置
-  上传 {id}.mp3            → 36 字节静音占位（不录音、不合成）
+  上传 {id}.mp3            → edge-tts 合成的英文语音（失败才回退静音帧）
 scoring.generate_score_xml → 按 ISE 反推五维分 + 逐句逐词逐音素
 m/file/pre-upload          → detail_file_id
 system/oss-config(xml)     → 上传 {id}.xml
 m/audio/sync-v2            → score / score_detail / upload_file_* / detail_file_* / use_time
 ```
 
-音频是 `bytes([0xFF,0xFB,0x90,0x00]) + bytes(32)`——合法 MP3 帧头 + 32 个零字节，能过格式检查但没有声音。评分 XML 本地伪造，分数靠 `sync-v2` 直接报。
+音频由 `tts.py` 合成：`edge-tts`、音色 `en-US-AriaNeural`、`rate=-4%`，输出 24 kHz 单声道
+MP3（帧头 `FF F3`）。合成在提交循环之前用 4 线程并发预取，同一句文本在一次任务内只合成
+一次（内存字典，不落盘）。任何一句失败都回退 36 字节静音帧
+（`bytes([0xFF,0xFB,0x90,0x00]) + bytes(32)`），保证提交链路不因合成失败而中断；连续失败
+3 次后本轮直接跳过合成。评分 XML 本地伪造，分数靠 `sync-v2` 直接报。
 
-**这是整条链路唯一的破绽**：如果官方开始校验音频时长或可解码帧数，静音会被抓出来。
+合成的文本取 `question.tts_text`（`generate_questions` 已把它设为「首个参考答案，缺则题干」），
+选择题不合成。这条链路仍然不录音。
 
 ---
 
@@ -441,12 +447,47 @@ m/audio/sync-v2            → score / score_detail / upload_file_* / detail_fil
 | `POST /api/login` | 登录（需短信验证时返回 428） |
 | `POST /api/logout` | 清除会话 |
 | `GET /api/homeworks?status=1\|2` | 当前 / 历史作业 |
-| `POST /api/parse` | 启动解析任务（只读，不提交） |
-| `POST /api/auto` | 启动自动完成（**真实提交**） |
-| `GET /api/task` | 轮询任务进度 |
-| `POST /api/stop` | 终止 |
+| `POST /api/parse` | 启动解析任务（只读，不提交），返回 `task_id` |
+| `POST /api/auto` | 启动自动完成（**真实提交**），返回 `task_id` |
+| `GET /api/task?task_id=` | 单个任务明细（省略 `task_id` 取最新） |
+| `GET /api/tasks` | 全部任务摘要 + 在跑数量 |
+| `POST /api/stop?task_id=` | 终止指定任务；省略则终止全部 |
+| `GET /api/export?task_id=` | 导出 TXT（附件下载，UTF-8 BOM） |
 
-长任务走后台线程 + 轮询，前端 700 ms 轮一次。
+### 9.1 多任务模型
+
+任务表以 `task_id` 为键（`{kind}-{homework_id}-{随机}`），不再有「新任务清空旧任务」。
+每个任务带自己的 `threading.Event`，终止是协作式的：
+
+```
+下载资源包   每个 64 KB 块检查（client.download(cancel=...)）
+语音合成     wait(pending, timeout=0.5) 轮询，取消即 cancel 未开始的 future
+逐题提交     每题 sync-v2 之前检查
+上报总分     之前检查（一旦 report-score 发出就不再响应终止）
+```
+
+终止时若已经发过若干 `sync-v2`，返回 `{cancelled, synced, total}`，界面明说「已提交 N/M 题、
+未上报总分」，并提示重跑会用同一份载荷覆盖。
+
+### 9.2 缺题对账
+
+`engine.build_diagnostics()` 把官方模板 `exam_type_list` 按大题名合并成期望值（同名大题在
+官方侧会拆成多个 `{{stN}}`，例如北京初中「听后选择」= st2/st3/st4），再与解析结果按
+`section_caption` 聚合的实际值逐项比对，输出：
+
+| 字段 | 含义 |
+|---|---|
+| `sections[]` | 每个大题：期望题数/分值、实际题数/分值、`ok / 缺题 / 整个大题缺失 / 模板外题型` |
+| `missing_questions` | 比官方少几题 |
+| `missing_sections` | 缺题的大题名 |
+| `unparsed_packages` | 有 `content.json` 却没产出任何题目的资源包（按 `entity_id` 判定） |
+| `summary` | 一句话结论，界面与 TXT 导出都用它 |
+
+### 9.3 导出
+
+`/api/export` 现算现给，不落盘：解析任务导出题干/选项/答案/参考答语/分值，自动完成任务导出
+成绩汇总 + 逐题明细；已终止的任务导出终止说明。任务还在跑就返回 409。
+
 
 ---
 
@@ -501,4 +542,5 @@ m/audio/sync-v2            → score / score_detail / upload_file_* / detail_fil
 - **地区覆盖**：上海卷（12 包 / 35 分）与北京、广东初中已用真实数据验证。北京高中（13 包）、广东高中（3 包）的解析分支照文档实现，缺真实数据验证。
 - **简述和回答的分值**：官方 `exam_score=2.5 / exam_count=2`，摊出来是 1.25 + 1.25，但实际生成的是 1.0 + 1.5（两位小数舍入）。总和 2.5 正确，单题略偏。
 - **`libresolver.so`**：原项目部分答案提取托管在 ARM 动态库，没有源码。本站解析器依据公开 Kotlin 代码、文档与真实样例重建，不保证与 native 分支逐位一致。
-- **静音音频**：见第七章末尾，这是最可能被官方校验发现的地方。
+- **静音音频**：只在 TTS 不可用或单句合成失败时出现（见第七章）。若官方开始校验音频时长或可解码帧数，回退用的静音帧仍是被抓出来的那一类。
+- **并行上限**：任务之间没有配额，同时开太多会自动重登互踩（同一账号只允许一个设备在线），建议一次不超过 3-4 个。

@@ -338,6 +338,11 @@ def _template_sections(res: dict | None) -> list[_TemplateSection]:
     return result
 
 
+def template_sections(res: dict | None) -> list[_TemplateSection]:
+    """公开入口：把官方 res.json 的 exam_type_list 展开成大题清单。"""
+    return _template_sections(res)
+
+
 def _template_matches(region: str, sections: list[_TemplateSection]) -> bool:
     types = Counter(section.structure for section in sections)
     if not sections:

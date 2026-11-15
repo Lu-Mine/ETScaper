@@ -10,6 +10,7 @@ import json
 import os
 import random
 import string
+import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -19,6 +20,14 @@ from .client import Ets100Error, TokenExpired
 STATUS_CURRENT = "1"
 STATUS_HISTORY = "2"
 STATUS_EXPIRED = "3"
+
+# 多个任务并行时共用一份登录态：刷新 token 与写 session.json 必须在同一把锁里，
+# 否则两个线程同时重登会互相覆盖 token，后一个拿着作废的 token 去发请求。
+_TOKEN_LOCK = threading.RLock()
+
+
+def token_guard() -> threading.RLock:
+    return _TOKEN_LOCK
 
 
 # ---------------------------------------------------------------------------
