@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+
+# 登录态与账号密码，绝不入库
+backend/session.json
+backend/session.json.tmp

@@ -1,0 +1,392 @@
+"""e听说（ETS100）云端协议客户端。
+
+对齐 上游客户端 的 ETS100ApiClient.kt / ETS100ApiJson.kt / ETS100ApiDownload.kt /
+ZipPasswordGenerator.kt。只负责「怎么说话」，不负责业务编排。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import time
+import urllib3
+import uuid
+import zipfile
+from typing import Any
+
+import requests
+
+# ---------------------------------------------------------------------------
+# 固定常量（与官方客户端一致，见 API_DOC.md 第二章）
+# ---------------------------------------------------------------------------
+
+API_BASE_URL = "https://api.ets100.com"
+CDN_BASE_URL = "https://cdn.subject.ets100.com"
+PID = "grlx"
+SECRET_KEY = "REMOVED_SECRET"
+TIMEOUT = 30
+
+SN = "test"
+SYSTEM = "4"
+GLOBAL_CLIENT_VERSION = "5.4.5"
+LOCAL_IP = "127.0.0.1"
+DEVICE_NAME = "DESKTOP"
+REBIND_DEVICE_NAME = "1337"
+VERSION_LOGIN = "3"
+VERSION_REBIND = "2"
+
+ZIP_FOOTER_SIZE = 336
+ZIP_SEED_START = 16
+ZIP_SEED_END = 144  # 排他上界：footer[16:144] == 128 字节
+
+# CDN 证书是签给 default.chinanetcenter.com 的，校验必然失败（App 里也是 TrustAll）
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+_session = requests.Session()
+
+
+# ---------------------------------------------------------------------------
+# 异常
+# ---------------------------------------------------------------------------
+
+
+class Ets100Error(Exception):
+    """通用业务错误。"""
+
+
+class LoginError(Ets100Error):
+    pass
+
+
+class DeviceBindRequired(Ets100Error):
+    """code=30014：设备需要绑定。"""
+
+    def __init__(self, message: str, phone: str = "", password: str = "", device_code: str = ""):
+        super().__init__(message)
+        self.phone = phone
+        self.password = password
+        self.device_code = device_code
+
+
+class SmsVerificationRequired(Ets100Error):
+    """code=30008：需要短信验证码。"""
+
+    def __init__(self, message: str, phone: str = "", password: str = "", device_code: str = ""):
+        super().__init__(message)
+        self.phone = phone
+        self.password = password
+        self.device_code = device_code
+
+
+class TokenExpired(Ets100Error):
+    """code=20004：登录态失效。"""
+
+
+# ---------------------------------------------------------------------------
+# 签名
+# ---------------------------------------------------------------------------
+
+
+def compact_json(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def md5hex(text: str) -> str:
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+def md5hex_bytes(data: bytes) -> str:
+    return hashlib.md5(data).hexdigest()
+
+
+def build_payload(route: str, params: dict) -> str:
+    """sign = md5(pid + timestamp + base64(body_array_json) + secret)"""
+    timestamp = int(time.time())
+    body_json = compact_json([{"r": route, "params": params}])
+    body_b64 = base64.b64encode(body_json.encode("utf-8")).decode("ascii")
+    sign = md5hex(PID + str(timestamp) + body_b64 + SECRET_KEY)
+    head = compact_json({"version": "1.0", "sign": sign, "pid": PID, "time": timestamp})
+    return '{"body":"' + body_b64 + '","head":' + head + "}"
+
+
+# ---------------------------------------------------------------------------
+# 响应解析
+# ---------------------------------------------------------------------------
+
+
+def parse_json(text: str) -> dict:
+    """响应可能是数组包一层，取第一个元素（对齐 String.parseJson）。"""
+    trimmed = (text or "").strip()
+    if not trimmed:
+        raise Ets100Error("服务端返回空响应")
+    if trimmed.startswith("["):
+        arr = json.loads(trimmed)
+        return arr[0] if arr else {}
+    return json.loads(trimmed)
+
+
+def _b64_decode_loose(text: str) -> str | None:
+    try:
+        padded = text + "=" * (-len(text) % 4)
+        raw = base64.b64decode(padded, validate=False)
+        return raw.decode("utf-8", errors="replace").strip()
+    except Exception:
+        return None
+
+
+def extract_body(obj: dict) -> dict:
+    """对齐 extractBody：body 可能是对象，也可能是 base64 字符串。"""
+    body = obj.get("body")
+    if isinstance(body, dict):
+        return body
+    if isinstance(body, str) and body.strip():
+        decoded = _b64_decode_loose(body)
+        for candidate in (decoded, body.strip()):
+            if not candidate:
+                continue
+            text = candidate.strip()
+            if text.startswith("{"):
+                try:
+                    return json.loads(text)
+                except Exception:
+                    continue
+            if text.startswith("["):
+                try:
+                    return {"data": json.loads(text)}
+                except Exception:
+                    continue
+    return {}
+
+
+def _check_code(obj: dict, route: str) -> None:
+    code = obj.get("code")
+    if code is None or code == -999:
+        return
+    if code == 0:
+        return
+    msg = str(obj.get("msg") or "")
+    if code == 20004:
+        raise TokenExpired(msg or "登录态已失效（20004）")
+    raise Ets100Error(f"{route} 失败：{msg or '未知错误'} ({code})")
+
+
+# ---------------------------------------------------------------------------
+# 请求
+# ---------------------------------------------------------------------------
+
+
+def post(route: str, params: dict, timeout: int = TIMEOUT) -> dict:
+    """POST https://api.ets100.com/{route}，返回已解包的 body（含 code 校验）。"""
+    url = f"{API_BASE_URL}/{route.lstrip('/')}"
+    payload = build_payload(route, params)
+    headers = {
+        "Host": "api.ets100.com",
+        "User-Agent": "libcurl-agent/1.0",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "*/*",
+    }
+    try:
+        resp = _session.post(
+            url,
+            data=payload.encode("utf-8"),
+            headers=headers,
+            timeout=timeout,
+            verify=False,
+        )
+    except requests.RequestException as exc:
+        raise Ets100Error(f"请求 {route} 失败：{exc}") from exc
+
+    if resp.status_code != 200:
+        raise Ets100Error(f"请求 {route} 失败：HTTP {resp.status_code} {resp.text[:200]}")
+
+    obj = parse_json(resp.text)
+    _check_code(obj, route)
+    return extract_body(obj)
+
+
+def post_raw(route: str, params: dict, timeout: int = TIMEOUT) -> dict:
+    """不校验 code、直接返回整包响应（排查用）。"""
+    url = f"{API_BASE_URL}/{route.lstrip('/')}"
+    payload = build_payload(route, params)
+    resp = _session.post(
+        url,
+        data=payload.encode("utf-8"),
+        headers={
+            "Host": "api.ets100.com",
+            "User-Agent": "libcurl-agent/1.0",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "*/*",
+        },
+        timeout=timeout,
+        verify=False,
+    )
+    if resp.status_code != 200:
+        raise Ets100Error(f"请求 {route} 失败：HTTP {resp.status_code}")
+    return parse_json(resp.text)
+
+
+def common_params(token: str) -> dict:
+    return {
+        "sn": SN,
+        "token": token,
+        "version": VERSION_LOGIN,
+        "system": SYSTEM,
+        "global_client_version": GLOBAL_CLIENT_VERSION,
+        "sign_response": 1,
+    }
+
+
+# ---------------------------------------------------------------------------
+# CDN 下载
+# ---------------------------------------------------------------------------
+
+
+def resolve_cdn_url(base_url: str, content_url: str) -> str:
+    base = (base_url or CDN_BASE_URL).strip()
+    if base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
+    suffix = content_url if content_url.startswith("/") else "/" + content_url
+    return base.rstrip("/") + suffix
+
+
+def download(url: str, timeout: int = 120) -> bytes:
+    host = "cdn.subject.ets100.com" if "cdn.subject.ets100.com" in url else "api.ets100.com"
+    try:
+        resp = _session.get(
+            url,
+            headers={"Host": host, "User-Agent": "libcurl-agent/1.0", "Accept": "*/*"},
+            timeout=timeout,
+            verify=False,
+        )
+    except requests.RequestException as exc:
+        raise Ets100Error(f"下载失败：{exc}") from exc
+    if resp.status_code != 200:
+        raise Ets100Error(f"下载失败：HTTP {resp.status_code}")
+    return resp.content
+
+
+# ---------------------------------------------------------------------------
+# 阿里云 OSS 直传（multipart/form-data，对齐 uploadOssForm）
+# ---------------------------------------------------------------------------
+
+
+def oss_upload_form(
+    host: str,
+    dir_name: str,
+    file_name: str,
+    access_id: str,
+    policy: str,
+    signature: str,
+    callback: str,
+    content: bytes,
+) -> str:
+    base = (host or "").rstrip("/")
+    if not base.startswith("http"):
+        base = "https://" + base
+    boundary = "------------------------" + uuid.uuid4().hex
+
+    buf = io.BytesIO()
+
+    def field(name: str, value: str) -> None:
+        buf.write(f"--{boundary}\r\n".encode())
+        buf.write(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode())
+        buf.write(value.encode())
+        buf.write(b"\r\n")
+
+    field("name", file_name)
+    field("key", dir_name + file_name)
+    field("OSSAccessKeyId", access_id)
+    field("policy", policy)
+    field("signature", signature)
+    field("callback", callback)
+
+    buf.write(f"--{boundary}\r\n".encode())
+    buf.write(
+        f'Content-Disposition: form-data; name="file"; filename="{file_name}"\r\n'.encode()
+    )
+    buf.write(b"Content-Type: application/octet-stream\r\n\r\n")
+    buf.write(content)
+    buf.write(b"\r\n")
+    buf.write(f"--{boundary}--\r\n".encode())
+    body = buf.getvalue()
+
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            resp = _session.post(
+                base,
+                data=body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                timeout=TIMEOUT,
+                verify=False,
+            )
+            if 200 <= resp.status_code < 300:
+                return base + "/" + dir_name + file_name
+            last_error = Ets100Error(
+                f"OSS 上传响应 {resp.status_code}：{resp.text[:200]}"
+            )
+        except requests.RequestException as exc:
+            last_error = exc
+        if attempt < 2:
+            time.sleep(2 * (attempt + 1))
+    raise last_error or Ets100Error("OSS 上传失败")
+
+
+# ---------------------------------------------------------------------------
+# ZIP 密码与解压
+# ---------------------------------------------------------------------------
+
+
+def zip_password_from_bytes(data: bytes) -> str | None:
+    """尾部 336 字节 → 校验签名 → 取 [16:144] 128 字节种子 → 两次 MD5。
+
+    密码 = upper(md5(seed)) + upper(md5(upper(md5(seed))))
+    """
+    if len(data) < ZIP_FOOTER_SIZE:
+        return None
+    footer = data[-ZIP_FOOTER_SIZE:]
+    sig1 = footer[0:8] == b"MSTCHINA"
+    sig2 = footer[144:149] == b"EPLAT"
+    if not (sig1 or sig2):
+        return None
+    seed = footer[ZIP_SEED_START:ZIP_SEED_END]
+    first = md5hex_bytes(seed).upper()
+    second = md5hex_bytes(first.encode("ascii")).upper()
+    return first + second
+
+
+def extract_zip(data: bytes, dest_dir: str) -> str:
+    """解压试卷包到 dest_dir（密码从尾部推导）。返回 dest_dir。"""
+    os.makedirs(dest_dir, exist_ok=True)
+    password = zip_password_from_bytes(data)
+    pwd = password.encode("utf-8") if password else None
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise Ets100Error(f"试卷包不是有效 ZIP：{exc}") from exc
+
+    with archive:
+        for info in archive.infolist():
+            # 防目录穿越
+            name = info.filename.replace("\\", "/")
+            if name.startswith("/") or ".." in name.split("/"):
+                continue
+            target = os.path.join(dest_dir, name)
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            try:
+                with archive.open(info, pwd=pwd) as src, open(target, "wb") as dst:
+                    dst.write(src.read())
+            except RuntimeError as exc:
+                if "password" in str(exc).lower() or "encrypted" in str(exc).lower():
+                    raise Ets100Error(
+                        "试卷包解密失败（密码推导不匹配或使用了不支持的加密格式）"
+                    ) from exc
+                raise
+    return dest_dir

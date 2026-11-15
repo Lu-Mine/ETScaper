@@ -1,0 +1,873 @@
+"""Pure-Python port of ETS100 automatic scoring helpers."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+
+
+GRADUATION = 0.125
+_LOSS_PROPENSITY_EXPONENT = 0.85
+_LOSS_MISTAKE_EXPONENT = 1.8
+_BIG_QUESTION_SHARE = 0.15
+_ORAL_CATEGORIES = frozenset({
+    "role", "read_sentence", "dialogue", "picture", "3q5a",
+    "repeat_essay", "repeat_dialogue", "word_read", "word.read", "word.dictation",
+})
+_ORAL_KEYWORDS = (
+    "听选信息", "模仿朗读", "信息转述", "三问五答", "回答问题",
+    "短文复述", "跟读", "口语", "朗读", "角色扮演", "提问", "询问", "看图说",
+)
+_CHOICE_CATEGORIES = frozenset({"choose", "select", "choice", "fill"})
+_CHOICE_KEYWORDS = (
+    "听后选择", "听选信息", "选择", "单选", "多选", "词汇选择", "填空", "记录",
+)
+
+
+class _JavaRandom:
+    """java.util.Random-compatible 48-bit LCG, including cached nextGaussian."""
+
+    _MULTIPLIER = 0x5DEECE66D
+    _ADDEND = 0xB
+    _MASK = (1 << 48) - 1
+
+    def __init__(self, seed: int):
+        self._seed = (int(seed) ^ self._MULTIPLIER) & self._MASK
+        self._have_gaussian = False
+        self._next_gaussian = 0.0
+
+    def _next(self, bits: int) -> int:
+        self._seed = (self._seed * self._MULTIPLIER + self._ADDEND) & self._MASK
+        return self._seed >> (48 - bits)
+
+    def next_double(self) -> float:
+        return ((self._next(26) << 27) + self._next(27)) / float(1 << 53)
+
+    def next_int(self, bound: int) -> int:
+        if bound <= 0:
+            raise ValueError("bound must be positive")
+        if bound & (bound - 1) == 0:
+            return (bound * self._next(31)) >> 31
+        while True:
+            bits = self._next(31)
+            value = bits % bound
+            # Java rejects when the signed 32-bit expression overflows negative.
+            if bits - value + (bound - 1) < (1 << 31):
+                return value
+
+    def next_gaussian(self) -> float:
+        if self._have_gaussian:
+            self._have_gaussian = False
+            return self._next_gaussian
+        while True:
+            first = 2.0 * self.next_double() - 1.0
+            second = 2.0 * self.next_double() - 1.0
+            radius = first * first + second * second
+            if radius < 1.0 and radius != 0.0:
+                break
+        multiplier = math.sqrt(-2.0 * math.log(radius) / radius)
+        self._next_gaussian = second * multiplier
+        self._have_gaussian = True
+        return first * multiplier
+
+
+def _kotlin_round(value: float) -> float:
+    """Kotlin math.round semantics: nearest integer, ties toward +infinity."""
+    if math.isnan(value) or math.isinf(value) or value == 0.0:
+        return value
+    rounded = math.floor(value + 0.5)
+    if rounded == 0 and value < 0.0:
+        return -0.0
+    return float(rounded)
+
+
+def round2(v: float) -> float:
+    """Round to two decimals using kotlin.math.round (ties toward +infinity)."""
+    return _kotlin_round(float(v) * 100.0) / 100.0
+
+
+def format2(v: float) -> str:
+    """Match Java String.format(Locale.US, "%.2f", value)."""
+    value = float(v)
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "-Infinity" if value < 0 else "Infinity"
+    try:
+        rounded = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except Exception:
+        return format(value, ".2f")
+    return f"{rounded:.2f}"
+
+
+def _round_points(value: float) -> float:
+    return math.floor(value * 100.0 + 0.5) / 100.0
+
+
+def _score_formatter_125(value: float) -> float:
+    return _round_points(GRADUATION * math.ceil(value / GRADUATION))
+
+
+def _official_contribution(ise: float, point: float, cap: bool = True) -> float:
+    if point <= 0.0:
+        return 0.0
+    ise_value = min(5.0, max(0.0, ise))
+    value = _score_formatter_125(ise_value * point / 5.0)
+    return min(point, value) if cap else max(0.0, value)
+
+
+def _ise_for_score_slot(slot: int, point: float, graduation: float = GRADUATION) -> float:
+    if point <= 0.0 or graduation <= 0.0:
+        return 5.0
+    raw = max(0, slot) * graduation * 5.0 / point - 0.0001
+    if raw >= 5.0:
+        return 5.0
+    return max(0.0, math.floor(raw * 100.0) / 100.0)
+
+
+def _awarded_for_score_slot(slot: int, point: float, graduation: float = GRADUATION) -> float:
+    if point <= 0.0 or graduation <= 0.0:
+        return 0.0
+    return min(point, _round_points(max(0, slot) * graduation))
+
+
+def _contribution_for_score_slot(slot: int, point: float, graduation: float = GRADUATION) -> float:
+    return _official_contribution(_ise_for_score_slot(slot, point, graduation), point)
+
+
+def classify_question_type(category: str, type_name: str, options: list[str]) -> tuple[str, bool]:
+    """Return (normalized category, whether the question is all-or-nothing)."""
+    original = category or ""
+    normalized = "choose" if "choose" in original.lower() else original
+    cat = normalized.lower()
+    question_type = (type_name or "").lower()
+    is_oral = cat in _ORAL_CATEGORIES or any(keyword in question_type for keyword in _ORAL_KEYWORDS)
+    objective = not is_oral and (
+        cat in _CHOICE_CATEGORIES
+        or any(keyword in question_type for keyword in _CHOICE_KEYWORDS)
+        or bool(options)
+    )
+    return normalized, objective
+
+
+def _loss_cap_ratio(target_rate: float) -> float:
+    if target_rate >= 93:
+        return 0.25
+    if target_rate >= 88:
+        return 0.35
+    if target_rate >= 78:
+        return 0.5
+    return 0.7
+
+
+def _loss_jitter_sigma(deduction_ratio: float) -> float:
+    return 0.26 + 0.45 * deduction_ratio
+
+
+def _mistake_count(loss_slots: int, avg_max_slots: float, question_count: int) -> int:
+    if loss_slots <= 0 or avg_max_slots <= 0:
+        return 0
+    raw = 1.0 + (loss_slots / avg_max_slots) * 1.55
+    capped = max(1, int(_kotlin_round(question_count * 0.6)))
+    return max(1, min(question_count, min(int(_kotlin_round(raw)), capped)))
+
+
+def _sample_weighted(rng: _JavaRandom, weights: list[float], count: int) -> list[int]:
+    pool = list(range(len(weights)))
+    picked: list[int] = []
+    target = max(0, min(count, len(pool)))
+    for _ in range(target):
+        total = sum(weights[index] for index in pool)
+        if total <= 0.0:
+            picked.append(pool.pop(0))
+            continue
+        threshold = rng.next_double() * total
+        running = 0.0
+        chosen = pool[-1]
+        for index in pool:
+            running += weights[index]
+            if running >= threshold:
+                chosen = index
+                break
+        picked.append(chosen)
+        pool.remove(chosen)
+    return picked
+
+
+def _allocate_loss_slots(
+    full_points: list[float],
+    loss_slots: int,
+    max_slots: list[int],
+    target_rate: float,
+    rng: _JavaRandom,
+) -> list[int]:
+    count = len(full_points)
+    if count <= 0 or loss_slots <= 0:
+        return [0] * count
+    total_full = sum(max(0.0, point) for point in full_points)
+    if total_full <= 0.0:
+        return [0] * count
+
+    shares = [max(0.0, point) / total_full for point in full_points]
+    propensity = [max(share, 1e-6) ** _LOSS_PROPENSITY_EXPONENT for share in shares]
+    mistake_bias = [max(share, 1e-6) ** _LOSS_MISTAKE_EXPONENT for share in shares]
+    total_max_slots = max(1, sum(max_slots))
+    deduction_ratio = loss_slots / total_max_slots
+    sigma = _loss_jitter_sigma(deduction_ratio)
+    rounds = _mistake_count(loss_slots, total_max_slots / count, count)
+    big_indices = [index for index, share in enumerate(shares) if share >= _BIG_QUESTION_SHARE]
+
+    mistakes: list[int] = []
+    if big_indices and deduction_ratio <= 0.4 and loss_slots >= len(big_indices):
+        mistakes.extend(big_indices)
+        extra = max(0, rounds - len(mistakes))
+        others = [index for index in range(count) if index not in mistakes]
+        if extra > 0 and others:
+            picked = _sample_weighted(rng, [mistake_bias[index] for index in others], extra)
+            mistakes.extend(others[position] for position in picked)
+    else:
+        mistakes.extend(_sample_weighted(rng, mistake_bias, rounds))
+
+    mistake_share = 0.9 if deduction_ratio <= 0.15 else (0.82 if deduction_ratio <= 0.3 else 0.7)
+    mistake_weight = sum(propensity[index] for index in mistakes) or 1.0
+    ordinary = [index for index in range(count) if index not in mistakes]
+    ideal: list[float] = []
+    for index in range(count):
+        if index in mistakes:
+            base = loss_slots * mistake_share * propensity[index] / mistake_weight
+        elif ordinary:
+            base = loss_slots * (1.0 - mistake_share) / len(ordinary)
+        else:
+            base = 0.0
+        ideal.append(base * math.exp(sigma * rng.next_gaussian()) if sigma > 0.0 else base)
+
+    ideal_sum = sum(ideal)
+    scaled_ideal = [value * (loss_slots / ideal_sum) for value in ideal] if ideal_sum > 0.0 else ideal
+    cap_ratio = _loss_cap_ratio(target_rate)
+    headroom = [max(0, slots - 1) for slots in max_slots]
+    caps = [max(0, min(headroom[index], math.floor(max_slots[index] * cap_ratio))) for index in range(count)]
+    losses = [max(0, min(caps[index], math.floor(scaled_ideal[index]))) for index in range(count)]
+    remaining = loss_slots - sum(losses)
+
+    def pick_victim() -> int:
+        best_index = -1
+        best_residual: float | None = None
+        for index in range(count):
+            if losses[index] >= caps[index]:
+                continue
+            residual = scaled_ideal[index] - losses[index]
+            if best_residual is None or residual > best_residual:
+                best_index = index
+                best_residual = residual
+        return best_index
+
+    while remaining > 0:
+        victim = pick_victim()
+        if victim < 0:
+            relaxed = False
+            for index in range(count):
+                if caps[index] < headroom[index]:
+                    caps[index] = headroom[index]
+                    relaxed = True
+            if not relaxed:
+                for index in range(count):
+                    if caps[index] < max_slots[index]:
+                        caps[index] = max(0, max_slots[index])
+                        relaxed = True
+            if not relaxed:
+                break
+            continue
+        losses[victim] += 1
+        remaining -= 1
+
+    # Give each sufficiently large question at least one lost slot when possible.
+    if big_indices and loss_slots >= len(big_indices):
+        for index in big_indices:
+            if losses[index] > 0 or caps[index] < 1:
+                continue
+            donor_index = -1
+            donor_loss = -1
+            for other in range(count):
+                if other == index:
+                    continue
+                candidate = losses[other]
+                if candidate >= 2 or (candidate >= 1 and shares[other] < _BIG_QUESTION_SHARE):
+                    if candidate > donor_loss:
+                        donor_loss = candidate
+                        donor_index = other
+            if donor_index < 0:
+                continue
+            losses[donor_index] -= 1
+            losses[index] += 1
+    return losses
+
+
+def calc_target_ise_scores_by_full(
+    target_rate_percent: float,
+    full_points: list[float],
+    all_or_nothing: list[bool],
+    seed: int,
+) -> tuple[list[float], list[float]]:
+    """Allocate a target rate across question maxima and infer ISE scores."""
+    count = len(full_points)
+    if count <= 0:
+        return [], []
+    rate = float(target_rate_percent) / 100.0
+    total_full = sum(max(0.0, point) for point in full_points)
+    max_slots = [math.ceil(max(0.0, point) / GRADUATION) for point in full_points]
+    if total_full <= 0.0:
+        return [5.0] * count, [0.0] * count
+
+    target_total = total_full * rate
+    flags = list(all_or_nothing[:count]) + [False] * max(0, count - len(all_or_nothing))
+    binary_indices = [index for index in range(count) if flags[index] and full_points[index] > 0.0]
+    cont_indices = [index for index in range(count) if index not in binary_indices]
+    if not binary_indices:
+        return _continuous_scores(full_points, max_slots, target_total, target_rate_percent, _JavaRandom(seed))
+
+    rng = _JavaRandom(seed)
+    ise_scores = [0.0] * count
+    awarded_scores = [0.0] * count
+    cont_full = sum(max(0.0, full_points[index]) for index in cont_indices)
+    binary_floor = max(0.0, target_total - cont_full)
+    order = sorted(
+        ((index, max(0.0, full_points[index]) ** 0.9 * (0.5 + rng.next_double())) for index in binary_indices),
+        key=lambda pair: pair[1],
+        reverse=True,
+    )
+    binary_full: list[int] = []
+    binary_awarded = 0.0
+    for index, _ in order:
+        point = max(0.0, full_points[index])
+        if binary_awarded + point <= target_total + 1e-9:
+            binary_full.append(index)
+            binary_awarded += point
+    if binary_awarded < binary_floor - 1e-9:
+        rest = sorted(
+            (index for index in binary_indices if index not in binary_full),
+            key=lambda index: max(0.0, full_points[index]),
+        )
+        for index in rest:
+            if binary_awarded >= binary_floor - 1e-9:
+                break
+            point = max(0.0, full_points[index])
+            if binary_awarded + point <= target_total + 1e-9:
+                binary_full.append(index)
+                binary_awarded += point
+            else:
+                if abs(binary_awarded + point - target_total) <= abs(binary_awarded - target_total):
+                    binary_full.append(index)
+                    binary_awarded += point
+                break
+    binary_awarded = sum(max(0.0, full_points[index]) for index in binary_full)
+
+    for index in binary_indices:
+        point = max(0.0, full_points[index])
+        if index in binary_full:
+            ise_scores[index] = 5.0
+            awarded_scores[index] = min(point, _round_points(point))
+        else:
+            ise_scores[index] = 0.0
+            awarded_scores[index] = 0.0
+
+    if cont_indices:
+        cont_points = [full_points[index] for index in cont_indices]
+        cont_slots = [max_slots[index] for index in cont_indices]
+        cont_target = max(0.0, min(cont_full, target_total - binary_awarded))
+        continuous_ise, continuous_awarded = _continuous_scores(
+            cont_points, cont_slots, cont_target, target_rate_percent, rng
+        )
+        for position, index in enumerate(cont_indices):
+            ise_scores[index] = continuous_ise[position] if position < len(continuous_ise) else 5.0
+            awarded_scores[index] = continuous_awarded[position] if position < len(continuous_awarded) else 0.0
+    return ise_scores, awarded_scores
+
+
+def _continuous_scores(
+    full_points: list[float],
+    max_slots: list[int],
+    target_total: float,
+    target_rate_percent: float,
+    rng: _JavaRandom,
+) -> tuple[list[float], list[float]]:
+    total_max_slots = sum(max_slots)
+    target_slots = int(_kotlin_round(target_total / GRADUATION))
+    target_slots = max(0, min(total_max_slots, target_slots))
+    loss = _allocate_loss_slots(
+        full_points, total_max_slots - target_slots, max_slots, target_rate_percent, rng
+    )
+    slots = [max_slots[index] - loss[index] for index in range(len(full_points))]
+
+    def award_for(index: int, slot_count: int) -> float:
+        full = max(0.0, full_points[index])
+        if full <= 0.0:
+            return 0.0
+        return min(full, _round_points(slot_count * GRADUATION))
+
+    awarded_scores = [award_for(index, slots[index]) for index in range(len(full_points))]
+    count = len(full_points)
+    for _ in range(4 * count + 8):
+        gap = target_total - sum(awarded_scores)
+        if abs(gap) <= 1e-9:
+            break
+        if gap > 0.0:
+            best_index = -1
+            best_gain = 0.0
+            for index in range(count):
+                if slots[index] >= max_slots[index]:
+                    continue
+                gain = award_for(index, slots[index] + 1) - awarded_scores[index]
+                if gain <= 1e-9 or gain > gap + 1e-9:
+                    continue
+                if gain > best_gain:
+                    best_index = index
+                    best_gain = gain
+            if best_index < 0:
+                break
+            slots[best_index] += 1
+            awarded_scores[best_index] = award_for(best_index, slots[best_index])
+        else:
+            candidates: list[int] = []
+            for index in range(count):
+                if slots[index] <= 0:
+                    continue
+                drop = awarded_scores[index] - award_for(index, slots[index] - 1)
+                if drop <= 1e-9 or drop > -gap + 1e-9:
+                    continue
+                candidates.append(index)
+            if not candidates:
+                break
+            chosen = candidates[rng.next_int(len(candidates))]
+            slots[chosen] -= 1
+            awarded_scores[chosen] = award_for(chosen, slots[chosen])
+
+    return ([_ise_for_score_slot(slots[index], full_points[index]) for index in range(count)], awarded_scores)
+
+
+def reconcile_ise_scores_to_target(
+    ise_scores: list[float],
+    awarded_scores: list[float],
+    full_points: list[float],
+    target_total: float,
+    objective_flags: list[bool],
+) -> tuple[list[float], list[float]]:
+    """Reconcile per-question score slots against the official ledger target."""
+    count = len(full_points)
+    if count == 0:
+        return [], []
+    max_slots = [max(0, math.ceil(max(0.0, point) / GRADUATION)) for point in full_points]
+    slots = [
+        max(0, min(max_slots[index], int(_kotlin_round((awarded_scores[index] if index < len(awarded_scores) else 0.0) / GRADUATION))))
+        for index in range(count)
+    ]
+
+    def objective(index: int) -> bool:
+        return index < len(objective_flags) and bool(objective_flags[index])
+
+    def contribution_at(index: int, slot: int) -> float:
+        if objective(index) and slot > 0:
+            return _official_contribution(5.0, full_points[index])
+        return _contribution_for_score_slot(slot, full_points[index])
+
+    total = sum(contribution_at(index, slots[index]) for index in range(count))
+    if target_total is None or target_total <= 0.0:
+        return (
+            [_ise_for_score_slot(slots[index], full_points[index]) for index in range(count)],
+            [_awarded_for_score_slot(slots[index], full_points[index]) for index in range(count)],
+        )
+
+    tolerance = 0.005 * max(1, count) + 0.5 * GRADUATION + 1e-9
+    steps = 0
+    max_steps = 4 * count + 8
+    while abs(total - target_total) > tolerance and steps < max_steps:
+        steps += 1
+        need_more = target_total - total > 0.0
+        best_index = -1
+        best_gain = -math.inf
+        for index in range(count):
+            slot = slots[index]
+            if need_more:
+                if slot >= max_slots[index]:
+                    continue
+                next_slot = max_slots[index] if objective(index) else slot + 1
+                if next_slot <= slot:
+                    continue
+                gain = contribution_at(index, next_slot) - contribution_at(index, slot)
+                if gain > best_gain + 1e-12:
+                    best_gain = gain
+                    best_index = index
+            else:
+                if slot <= 0:
+                    continue
+                next_slot = 0 if objective(index) else slot - 1
+                if next_slot >= slot:
+                    continue
+                loss = contribution_at(index, slot) - contribution_at(index, next_slot)
+                if best_index < 0 or loss < best_gain - 1e-12:
+                    best_gain = loss
+                    best_index = index
+        if best_index < 0:
+            break
+        slot = slots[best_index]
+        next_slot = (
+            (max_slots[best_index] if need_more else 0)
+            if objective(best_index)
+            else slot + (1 if need_more else -1)
+        )
+        total += contribution_at(best_index, next_slot) - contribution_at(best_index, slot)
+        slots[best_index] = next_slot
+
+    return (
+        [_ise_for_score_slot(slots[index], full_points[index]) for index in range(count)],
+        [_awarded_for_score_slot(slots[index], full_points[index]) for index in range(count)],
+    )
+
+
+def build_score_detail(ise: float, category: str, choose: str, choose_id: str) -> str:
+    total = min(5.0, max(0.0, float(ise)))
+    payload: dict[str, Any] = {
+        "total_score": format2(total),
+        "fluency_score": format2(min(5.0, total * 0.98)),
+        "accuracy_score": format2(min(5.0, total * 0.99)),
+        "integrity_score": format2(min(5.0, total * 0.99)),
+        "standard_score": format2(min(5.0, total * 0.97)),
+        "category": category,
+        "rate_scale": 1,
+    }
+    if choose:
+        payload["choose"] = choose
+    if choose_id:
+        payload["choose_id"] = choose_id
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def profile_for_ise(ise: float) -> dict:
+    total = min(5.0, max(0.0, float(ise)))
+    return {
+        "total": total,
+        "accuracy": min(5.0, total * 0.99),
+        "fluency": min(5.0, total * 0.98),
+        "integrity": min(5.0, total * 0.99),
+        "standard": min(5.0, total * 0.97),
+    }
+
+
+def _xml_escape(value: str) -> str:
+    return (
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("\n", "&#10;")
+        .replace("\r", "&#13;")
+        .replace("\t", "&#9;")
+    )
+
+
+def _phonemes(word: str) -> list[str]:
+    cleaned = re.sub(r"[^a-zA-Z]", "", word).lower()
+    if not cleaned:
+        return ["*"]
+    pairs = {
+        "th": "θ", "sh": "ʃ", "ch": "tʃ", "wh": "w", "ph": "f", "ck": "k",
+        "ng": "ŋ", "oo": "uː", "ee": "iː", "ea": "iː", "ou": "aʊ",
+        "ow": "aʊ", "ai": "eɪ", "ay": "eɪ", "oi": "ɔɪ", "oy": "ɔɪ",
+    }
+    result: list[str] = []
+    index = 0
+    while index < len(cleaned):
+        pair = cleaned[index:index + 2]
+        if len(pair) == 2 and pair in pairs:
+            result.append(pairs[pair])
+            index += 2
+        else:
+            result.append(cleaned[index])
+            index += 1
+    return result
+
+
+def generate_score_xml(text: str, profile: dict, category: str, seed: int) -> str:
+    effective = {
+        key: min(5.0, max(0.0, float(profile[key])))
+        for key in ("total", "accuracy", "fluency", "integrity", "standard")
+    }
+    rng = _JavaRandom(seed)
+
+    def uniform(minimum: float, maximum: float) -> float:
+        return minimum + (maximum - minimum) * rng.next_double()
+
+    def bounded(value: float) -> float:
+        return max(0.0, min(5.0, value))
+
+    category_name = category if category in {"read_sentence", "read_chapter", "talk_recite", "talk_free"} else "read_chapter"
+    parts = ['<?xml version="1.0" encoding="utf-8"?>\n', "<xml_result>", f"<{category_name}>"]
+    standard = bounded(effective["total"] + uniform(-0.1, 0.1))
+    parts.append(
+        "<rec_paper"
+        f' total_score="{format2(effective["total"])}"'
+        f' accuracy_score="{format2(effective["accuracy"])}"'
+        f' fluency_score="{format2(effective["fluency"])}"'
+        f' integrity_score="{format2(effective["integrity"])}"'
+        f' standard_score="{format2(standard)}"'
+        f' stress_score="{format2(effective["standard"])}"'
+        ' is_rejected="false"'
+        ' except_info=""'
+        f' content="{_xml_escape(text)}">'
+    )
+    sentences = [sentence.strip() for sentence in re.split(r"[.!?]+", text) if sentence.strip()]
+    if not sentences:
+        sentences = [text]
+    for sentence_text in sentences:
+        sentence_score = bounded(effective["total"] + uniform(-0.15, 0.15))
+        parts.append(
+            f'<sentence content="{_xml_escape(sentence_text)}" total_score="{format2(sentence_score)}">'
+        )
+        words = [word for word in re.split(r"\s+", sentence_text, flags=re.ASCII) if word.strip()]
+        for word_text in words:
+            word_score = bounded(sentence_score + uniform(-0.3, 0.3))
+            parts.append(
+                f'<word content="{_xml_escape(word_text)}" total_score="{format2(word_score)}" dp_message="0">'
+            )
+            for symbol in _phonemes(word_text):
+                syll_score = bounded(word_score + uniform(-0.2, 0.2))
+                parts.append(f'<syll content="{_xml_escape(symbol)}" score="{format2(syll_score)}"/>')
+            parts.append("</word>")
+        parts.append("</sentence>")
+    parts.append(f"</rec_paper></{category_name}></xml_result>")
+    return "".join(parts)
+
+
+def _json_number(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def _official_question_count(value: Any) -> int:
+    parsed: int | None = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            parsed = int(value)
+        except (ValueError, OverflowError):
+            parsed = None
+    elif isinstance(value, str):
+        try:
+            parsed = int(float(value))
+        except (ValueError, OverflowError):
+            parsed = None
+    return parsed if parsed is not None and parsed > 0 else 1
+
+
+def _parse_order(value: Any, fallback: int) -> int:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return fallback
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+
+
+def _split_entry_score(score: float, count: int) -> list[float]:
+    if count <= 1:
+        return [round2(score)]
+    each = round2(score / count)
+    shares = [each] * count
+    difference = round2(score - sum(shares))
+    if difference != 0.0:
+        shares[-1] = round2(shares[-1] + difference)
+    return shares
+
+
+def parse_official_res(res_json: dict | None) -> dict | None:
+    if res_json is None:
+        return None
+    raw_total = _json_number(res_json.get("set_score"), 0.0)
+    exam_types: list[dict] = []
+    type_array = res_json.get("exam_type_list")
+    if not isinstance(type_array, list):
+        type_array = []
+    for exam_type in type_array:
+        if not isinstance(exam_type, dict):
+            continue
+        points: list[float] = []
+        orders: list[int] = []
+        entry_counts: list[int] = []
+        exam_list = exam_type.get("exam_list")
+        if not isinstance(exam_list, list):
+            exam_list = []
+        for exam in exam_list:
+            if not isinstance(exam, dict):
+                continue
+            question_list = exam.get("question_list")
+            if not isinstance(question_list, list):
+                question_list = []
+            size = 0
+            for question in question_list:
+                if not isinstance(question, dict):
+                    continue
+                size += 1
+                score = _json_number(question.get("question_score"), 0.0)
+                count = _official_question_count(question.get("question_count"))
+                order = _parse_order(question.get("question_order"), len(orders) + 1)
+                points.extend(_split_entry_score(score, count))
+                orders.extend(order + offset for offset in range(count))
+            entry_counts.append(size)
+        exam_type_score = _json_number(exam_type.get("exam_type_score"), 0.0)
+        exam_types.append({
+            "name": str(exam_type.get("exam_type_name", "") if exam_type.get("exam_type_name") is not None else ""),
+            "collector": str(exam_type.get("exam_type_collect", "") if exam_type.get("exam_type_collect") is not None else ""),
+            "exam_type_score": exam_type_score,
+            "points": points,
+            "orders": orders,
+            "entry_counts": entry_counts,
+        })
+    flat_points = [point for exam_type in exam_types for point in exam_type["points"]]
+    flat_orders = [order for exam_type in exam_types for order in exam_type["orders"]]
+    flat_counts = [size for exam_type in exam_types for size in exam_type["entry_counts"]]
+    if not flat_points and raw_total <= 0.0:
+        return None
+    if raw_total <= 0.0:
+        raw_total = _kotlin_round(sum(flat_points))
+    return {
+        "total": round2(raw_total),
+        "per_question": flat_points,
+        "orders": flat_orders,
+        "exam_types": exam_types,
+        "entry_count": len(flat_counts),
+        "entry_counts": flat_counts,
+    }
+
+
+def _question_attr(question: Any, name: str, default: Any = "") -> Any:
+    if isinstance(question, dict):
+        return question.get(name, default)
+    return getattr(question, name, default)
+
+
+def _collector_key(value: Any) -> str:
+    return str(value or "").strip().lower().removeprefix("collector.")
+
+
+def _section_matches(group: dict, section: dict) -> bool:
+    our_name = str(group["caption"] or "").strip()
+    official_name = str(section["name"] or "").strip()
+    if our_name and official_name and our_name == official_name:
+        return True
+    our_key = _collector_key(group["category"])
+    official_key = _collector_key(section["collector"])
+    return bool(our_key and official_key and our_key == official_key)
+
+
+def _align_sections(groups: list[dict], sections: list[dict]) -> list[tuple[int, int]] | None:
+    if len(groups) == len(sections) and all(_section_matches(groups[index], sections[index]) for index in range(len(groups))):
+        return [(index, index) for index in range(len(groups))]
+    pairs: list[tuple[int, int]] = []
+    cursor = 0
+    for group_index, group in enumerate(groups):
+        found = -1
+        for official_index in range(cursor, len(sections)):
+            if _section_matches(group, sections[official_index]):
+                found = official_index
+                break
+        if found < 0:
+            return None
+        pairs.append((group_index, found))
+        cursor = found + 1
+    return pairs
+
+
+def _distribute_section_score(score: float, questions: list[Any]) -> list[float]:
+    if not questions:
+        return []
+    weights = [float(_question_attr(question, "point", 0.0) or 0.0) for question in questions]
+    weights = [weight if weight > 0.0 else 1.0 for weight in weights]
+    total_weight = sum(weights) or float(len(weights))
+    points = [round2(weight / total_weight * score) for weight in weights]
+    difference = round2(score - sum(points))
+    if difference != 0.0:
+        points[-1] = round2(points[-1] + difference)
+    return points
+
+
+def _exam_type_score(section: dict) -> float:
+    rounded_sum = _kotlin_round(sum(section["points"]))
+    return rounded_sum if rounded_sum > 0.0 else section["exam_type_score"]
+
+
+def map_official_res_to_questions(official_res: dict | None, questions: list) -> dict:
+    """Map parsed official question maxima to duck-typed app questions."""
+    unavailable = {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": False}
+    if official_res is None or not questions or not official_res.get("per_question"):
+        return unavailable
+    per_question = list(official_res["per_question"])
+    official_orders = list(official_res.get("orders", []))
+    legacy_match = official_res.get("entry_count", 0) == len(questions)
+    if len(per_question) == len(questions):
+        return {
+            "available": True,
+            "points": per_question,
+            "orders": official_orders if len(official_orders) == len(per_question) else [],
+            "mode": "positional",
+            "legacy_match": legacy_match,
+        }
+
+    grouped: dict[Any, list[Any]] = {}
+    for question in questions:
+        grouped.setdefault(_question_attr(question, "section_order", 0), []).append(question)
+    groups = []
+    for section_order in sorted(grouped):
+        group_questions = grouped[section_order]
+        groups.append({
+            "caption": _question_attr(group_questions[0], "section_caption", ""),
+            "category": _question_attr(group_questions[0], "category", ""),
+            "questions": group_questions,
+        })
+    sections = [
+        section for section in official_res.get("exam_types", [])
+        if section.get("points") or section.get("exam_type_score", 0.0) > 0.0
+    ]
+    if not groups or not sections:
+        return {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": legacy_match}
+    pairs = _align_sections(groups, sections)
+    if pairs is None:
+        return {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": legacy_match}
+
+    points: list[float] = []
+    orders: list[int] = []
+    mode = "section_expanded"
+    for group_index, official_index in pairs:
+        group = groups[group_index]
+        section = sections[official_index]
+        our_count = len(group["questions"])
+        if len(section["points"]) == our_count:
+            section_points = section["points"]
+            section_orders = section["orders"]
+        elif _exam_type_score(section) > 0.0:
+            section_points = _distribute_section_score(_exam_type_score(section), group["questions"])
+            section_orders = []
+            mode = "section_scaled"
+        else:
+            return {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": legacy_match}
+        if len(section_points) != our_count:
+            return {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": legacy_match}
+        points.extend(section_points)
+        orders.extend(section_orders)
+    if len(points) != len(questions):
+        return {"available": False, "points": [], "orders": [], "mode": "", "legacy_match": legacy_match}
+    return {
+        "available": True,
+        "points": points,
+        "orders": orders if len(orders) == len(points) else [],
+        "mode": mode,
+        "legacy_match": legacy_match,
+    }
