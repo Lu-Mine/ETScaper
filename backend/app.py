@@ -461,6 +461,31 @@ def _export_auto(task: dict) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# 开发辅助（只在 dev.py 启动时注册，生产运行没有这个路由）
+# ---------------------------------------------------------------------------
+
+DEV_MODE = os.environ.get("ETS_DEV") == "1"
+
+if DEV_MODE:
+
+    @app.get("/api/dev/revision")
+    def api_dev_revision() -> dict:
+        """前端文件的修改时间戳；页面轮询到变化就自动刷新。"""
+        try:
+            return {"rev": os.stat(FRONTEND).st_mtime_ns}
+        except OSError:
+            return {"rev": 0}
+
+    @app.get("/api/dev/info")
+    def api_dev_info() -> dict:
+        return {
+            "dev": True,
+            "tts": engine.tts.available() if hasattr(engine, "tts") else False,
+            "frontend": FRONTEND,
+        }
+
+
 @app.get("/api/export")
 def api_export(task_id: str) -> Response:
     with _lock:

@@ -22,6 +22,22 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8760
 
 依赖（已装可跳过）：`pip install -r backend/requirements.txt`
 
+## 开发服务器
+
+```bat
+start-dev.bat
+```
+
+默认 <http://127.0.0.1:8761>（8760 常被手动起的正式实例占着），端口可传参：`start-dev.bat 8770`。
+
+- 改 `backend/` 下的 Python → uvicorn 自动重启
+- 改 `frontend/index.html` → 页面自己刷新（dev 模式才会注册 `/api/dev/revision`，正式运行没有这个路由）
+
+这两件事是分开实现的，因为 uvicorn 的 reload 在 Windows 上有两个坑：
+
+1. **别在命令行写 `--reload-include "*.py"`**。reload 模式下 uvicorn 会用 `sys.argv` 重建子进程命令行，`*.py` 这种不含空格的参数不会被重新加引号，Windows 再解析时被当成通配符展开成目录里的文件名，click 就多收一个位置参数，直接报 `Got unexpected extra argument (tests_api.py)`。改用 `uvicorn.run(reload_includes=[...])` 传列表。
+2. **别指望多个平级 `reload_dirs` 都能收到事件**。把 `backend` 和 `frontend` 同时塞进去时，只有第一个目录稳定回调。所以 Python 只监视项目根，前端改用页面轮询 mtime。
+
 ## 用法
 
 1. 输入手机号 + 密码登录（走 e听说官方 `/user/login`）。若账号被设备绑定拦住，界面会让你补一个短信验证码。

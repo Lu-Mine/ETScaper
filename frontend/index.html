@@ -711,6 +711,23 @@ function escapeHtml(s) {
 }
 
 refreshState().catch(err => { $('loginMsg').textContent = err.message; });
+
+// 开发服务器（backend/dev.py）下：前端文件一改，页面自己刷新
+(async function watchDevReload() {
+  try {
+    const first = await fetch('/api/dev/revision');
+    if (!first.ok) return;
+    let rev = (await first.json()).rev;
+    setInterval(async () => {
+      try {
+        const res = await fetch('/api/dev/revision');
+        if (!res.ok) return;
+        const next = (await res.json()).rev;
+        if (next !== rev) { rev = next; location.reload(); }
+      } catch (_) { /* 服务重启期间的瞬时失败忽略 */ }
+    }, 1200);
+  } catch (_) { /* 生产环境没有这个路由 */ }
+})();
 </script>
 </body>
 </html>
