@@ -106,6 +106,7 @@ start-dev.bat
 ```
 backend/
   app.py              FastAPI 控制台（登录 / 作业列表 / 解析 / 自动完成 / 多任务 / 导出）
+  serve.py            生产入口（单进程 uvicorn，端口走环境变量）
   tests_api.py        接口层自测（多任务、终止、导出、TTS 预取）
   ets100/
     client.py         签名、POST、CDN 流式下载（可中断）、OSS 直传、ZIP 密码与解压
