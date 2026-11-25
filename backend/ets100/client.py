@@ -40,6 +40,10 @@ VERSION_LOGIN = "3"
 VERSION_REBIND = "2"
 
 ZIP_FOOTER_SIZE = 336
+
+# 资源包里 99.8% 的体积是 mp3/mp4 素材，解析只读 json。解压时只落 json，
+# 省掉整段 deflate 解压时间；媒体文件目前无人使用，需要时再从 CDN 取。
+KEEP_EXTS = (".json",)
 ZIP_SEED_START = 16
 ZIP_SEED_END = 144  # 排他上界：footer[16:144] == 128 字节
 
@@ -314,6 +318,63 @@ def download(
     return bytes(chunks)
 
 
+def download_to_file(
+    url: str,
+    path: str,
+    timeout: int = 120,
+    cancel=None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> int:
+    """流式下载到 path，返回字节数。
+
+    与 download() 的区别是全程只有一个 32 KB 缓冲区在内存里。旧实现把整包
+    攒进 bytearray 再 bytes() 复制一份，峰值是文件体积的两倍，十几 MB 的资源包
+    在并发下载时能直接把进程顶到 cgroup 上限。
+    """
+    host = "cdn.subject.ets100.com" if "cdn.subject.ets100.com" in url else "api.ets100.com"
+    try:
+        resp = _http_session().get(
+            url,
+            headers={"Host": host, "User-Agent": "libcurl-agent/1.0", "Accept": "*/*"},
+            timeout=timeout,
+            verify=False,
+            stream=True,
+        )
+    except requests.RequestException as exc:
+        raise Ets100Error(f"下载失败：{exc}") from exc
+    if resp.status_code != 200:
+        resp.close()
+        raise Ets100Error(f"下载失败：HTTP {resp.status_code}")
+
+    headers = getattr(resp, "headers", None) or {}
+    raw_len = (headers.get("content-length") or headers.get("Content-Length") or "").strip()
+    total_bytes = int(raw_len) if raw_len.isdigit() else 0
+    downloaded = 0
+    if on_progress is not None:
+        on_progress(0, total_bytes)
+
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    try:
+        with open(path, "wb") as fp:
+            for chunk in resp.iter_content(chunk_size=32768):
+                if cancel is not None and cancel.is_set():
+                    raise Ets100Error("下载已终止")
+                if chunk:
+                    fp.write(chunk)
+                    downloaded += len(chunk)
+                    if on_progress is not None:
+                        on_progress(downloaded, total_bytes)
+    except BaseException:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise
+    finally:
+        resp.close()
+    return downloaded
+
+
 # ---------------------------------------------------------------------------
 # 阿里云 OSS 直传（multipart/form-data，对齐 uploadOssForm）
 # ---------------------------------------------------------------------------
@@ -382,6 +443,214 @@ def oss_upload_form(
 
 
 # ---------------------------------------------------------------------------
+# 远端 ZIP 分段读取：只取需要的成员，不下载整包
+# ---------------------------------------------------------------------------
+
+
+class RangeUnavailable(Ets100Error):
+    """CDN 不支持分段下载，调用方应回退到整包下载。"""
+
+
+class _RemoteZipFile(io.RawIOBase):
+    """把远端文件的任意区间按需拉取，伪装成本地文件供 zipfile 随机访问。
+
+    ZIP 的中央目录在文件末尾，所以只读「末尾目录 + 需要的成员」就能取到指定
+    文件，剩下 99% 的字节（mp3/mp4 素材）完全不碰。按块缓存，避免重复请求。
+    """
+
+    def __init__(self, url, size, block=65536, timeout=120, cancel=None):
+        super().__init__()
+        self._url = url
+        self._size = size
+        self._block = block
+        self._timeout = timeout
+        self._cancel = cancel
+        self._pos = 0
+        self._cache = {}
+        self.requests = 0
+        self.fetched_bytes = 0
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def writable(self):
+        return False
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=0):
+        if whence == 0:
+            self._pos = offset
+        elif whence == 1:
+            self._pos += offset
+        elif whence == 2:
+            self._pos = self._size + offset
+        else:
+            raise ValueError("invalid whence")
+        return self._pos
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self._size - self._pos
+        n = min(n, self._size - self._pos)
+        if n <= 0:
+            return b""
+        out = bytearray()
+        while n > 0:
+            index = self._pos // self._block
+            offset = self._pos % self._block
+            chunk = self._block_at(index)
+            if not chunk:
+                break
+            take = min(n, len(chunk) - offset)
+            if take <= 0:
+                break
+            out += chunk[offset:offset + take]
+            self._pos += take
+            n -= take
+        return bytes(out)
+
+    def _block_at(self, index):
+        if index in self._cache:
+            return self._cache[index]
+        if self._cancel is not None and self._cancel.is_set():
+            raise Ets100Error("下载已终止")
+        start = index * self._block
+        end = min(start + self._block, self._size) - 1
+        try:
+            resp = _http_session().get(
+                self._url,
+                headers={"Range": f"bytes={start}-{end}", "Accept": "*/*"},
+                timeout=self._timeout,
+                verify=False,
+            )
+        except requests.RequestException as exc:
+            raise RangeUnavailable(f"分段请求失败：{exc}") from exc
+        self.requests += 1
+        if resp.status_code != 206:
+            raise RangeUnavailable(f"CDN 未返回分段内容（HTTP {resp.status_code}）")
+        self._cache[index] = resp.content
+        self.fetched_bytes += len(resp.content)
+        return resp.content
+
+
+def fetch_zip_entries(
+    url: str,
+    keep_exts=KEEP_EXTS,
+    timeout: int = 120,
+    block: int = 65536,
+    cancel=None,
+) -> dict:
+    """只取 ZIP 里满足 keep_exts 的成员，其余字节一律不下载。
+
+    典型用法是拿资源包里的 json（答案），跳过占 99.8% 的音频视频。
+    CDN 不支持分段下载时抛 RangeUnavailable，调用方回退整包下载即可。
+    """
+    session = _http_session()
+    try:
+        probe = session.get(
+            url,
+            headers={"Range": "bytes=0-0", "Accept": "*/*"},
+            timeout=timeout,
+            verify=False,
+        )
+    except requests.RequestException as exc:
+        raise RangeUnavailable(f"分段探测失败：{exc}") from exc
+    if probe.status_code != 206:
+        raise RangeUnavailable(f"CDN 不支持分段下载（HTTP {probe.status_code}）")
+    total_text = (probe.headers.get("Content-Range") or "").rsplit("/", 1)[-1].strip()
+    if not total_text.isdigit():
+        raise RangeUnavailable("无法解析 Content-Range")
+    total = int(total_text)
+    if total <= ZIP_FOOTER_SIZE:
+        raise RangeUnavailable("文件过小")
+
+    try:
+        foot = session.get(
+            url,
+            headers={
+                "Range": f"bytes={total - ZIP_FOOTER_SIZE}-{total - 1}",
+                "Accept": "*/*",
+            },
+            timeout=timeout,
+            verify=False,
+        )
+    except requests.RequestException as exc:
+        raise RangeUnavailable(f"读取包尾失败：{exc}") from exc
+    if foot.status_code != 206:
+        raise RangeUnavailable(f"读取包尾失败（HTTP {foot.status_code}）")
+
+    # 加密包在 zip 之后额外挂了 336 字节签名块，未加密包（例如部分大包和模板包）
+    # 没有。判断错了会把 EOCD 一起截掉，zipfile 就会报 "File is not a zip file"。
+    payload = foot.content
+    signed = (
+        len(payload) >= ZIP_FOOTER_SIZE
+        and (payload[0:8] == b"MSTCHINA" or payload[144:149] == b"EPLAT")
+    )
+    password = zip_password_from_bytes(payload) if signed else None
+    pwd = password.encode("utf-8") if password else None
+    logical_size = total - ZIP_FOOTER_SIZE if signed else total
+
+    reader = _RemoteZipFile(
+        url, logical_size, block=block, timeout=timeout, cancel=cancel
+    )
+    try:
+        archive = zipfile.ZipFile(reader)
+    except (zipfile.BadZipFile, OSError, Ets100Error) as exc:
+        raise RangeUnavailable(f"远端 ZIP 解析失败：{exc}") from exc
+
+    wants = tuple(keep_exts) if keep_exts else None
+    entries: dict = {}
+    try:
+        with archive:
+            for info in archive.infolist():
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/"):
+                    continue
+                if info.is_dir():
+                    continue
+                if wants and not name.lower().endswith(wants):
+                    continue
+                try:
+                    with archive.open(info, pwd=pwd) as src:
+                        entries[name] = src.read()
+                except RuntimeError as exc:
+                    text = str(exc).lower()
+                    if "password" in text or "encrypted" in text:
+                        raise Ets100Error(
+                            "试卷包解密失败（密码推导不匹配或使用了不支持的加密格式）"
+                        ) from exc
+                    raise RangeUnavailable(f"成员读取失败：{exc}") from exc
+    except (RangeUnavailable, Ets100Error):
+        raise
+    except Exception as exc:  # noqa: BLE001 - 任何意外都回退整包下载
+        raise RangeUnavailable(f"分段读取异常：{exc}") from exc
+    return entries
+
+
+def write_zip_entries(entries: dict, dest_dir: str) -> int:
+    """把 fetch_zip_entries 的结果落到 dest_dir，返回写入的字节数。"""
+    os.makedirs(dest_dir, exist_ok=True)
+    written = 0
+    for name, data in entries.items():
+        safe = str(name).replace("\\", "/")
+        if safe.startswith("/") or ".." in safe.split("/"):
+            continue
+        target = os.path.join(dest_dir, safe)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(data)
+        written += len(data)
+    return written
+
+
+# ---------------------------------------------------------------------------
 # ZIP 密码与解压
 # ---------------------------------------------------------------------------
 
@@ -404,16 +673,62 @@ def zip_password_from_bytes(data: bytes) -> str | None:
     return first + second
 
 
-def extract_zip(data: bytes, dest_dir: str) -> str:
-    """解压试卷包到 dest_dir（密码从尾部推导）。返回 dest_dir。"""
-    os.makedirs(dest_dir, exist_ok=True)
-    password = zip_password_from_bytes(data)
-    pwd = password.encode("utf-8") if password else None
+def zip_password_from_file(path: str) -> str | None:
+    """从磁盘上的 zip 尾部推导密码，不把整包读进内存。"""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    if size < ZIP_FOOTER_SIZE:
+        return None
+    with open(path, "rb") as fp:
+        fp.seek(-ZIP_FOOTER_SIZE, os.SEEK_END)
+        footer = fp.read(ZIP_FOOTER_SIZE)
+    if len(footer) < ZIP_FOOTER_SIZE:
+        return None
+    sig1 = footer[0:8] == b"MSTCHINA"
+    sig2 = footer[144:149] == b"EPLAT"
+    if not (sig1 or sig2):
+        return None
+    seed = footer[ZIP_SEED_START:ZIP_SEED_END]
+    first = md5hex_bytes(seed).upper()
+    second = md5hex_bytes(first.encode("ascii")).upper()
+    return first + second
 
+
+def extract_zip(data: bytes, dest_dir: str, skip_media: bool = False) -> str:
+    """解压试卷包到 dest_dir（密码从尾部推导）。返回 dest_dir。"""
+    password = zip_password_from_bytes(data)
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise Ets100Error(f"试卷包不是有效 ZIP：{exc}") from exc
+    return _extract_archive(archive, dest_dir, password, skip_media)
+
+
+def extract_zip_from_path(path: str, dest_dir: str, skip_media: bool = False) -> str:
+    """解压磁盘上的试卷包：整包不进内存，只有解压流经过。返回 dest_dir。"""
+    password = zip_password_from_file(path)
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise Ets100Error(f"试卷包不是有效 ZIP：{exc}") from exc
+    return _extract_archive(archive, dest_dir, password, skip_media)
+
+
+def _extract_archive(
+    archive: zipfile.ZipFile,
+    dest_dir: str,
+    password: str | None,
+    skip_media: bool = False,
+) -> str:
+    """把已打开的 zip 解压到 dest_dir。返回 dest_dir。
+
+    skip_media=True 时只落 KEEP_EXTS 里的文件（解析只需要 json），
+    素材（mp3/mp4/jpg）直接跳过，不产生任何解压开销。
+    """
+    os.makedirs(dest_dir, exist_ok=True)
+    pwd = password.encode("utf-8") if password else None
 
     with archive:
         for info in archive.infolist():
@@ -424,6 +739,8 @@ def extract_zip(data: bytes, dest_dir: str) -> str:
             target = os.path.join(dest_dir, name)
             if info.is_dir():
                 os.makedirs(target, exist_ok=True)
+                continue
+            if skip_media and not name.lower().endswith(KEEP_EXTS):
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:

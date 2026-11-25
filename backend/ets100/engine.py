@@ -228,10 +228,11 @@ class AutoCompleteEngine:
         template_url = struct.get("template_url") or struct.get("url") or ""
         if not template_url:
             return None
+        dest = os.path.join(self.work_dir, "template")
         try:
-            data = client.download(client.resolve_cdn_url(client.CDN_BASE_URL, template_url))
-            dest = os.path.join(self.work_dir, "template")
-            client.extract_zip(data, dest)
+            self._fetch_package(
+                client.resolve_cdn_url(client.CDN_BASE_URL, template_url), dest
+            )
             res_json = _find_res_json(dest)
         except Ets100Error:
             return None
@@ -1323,11 +1324,13 @@ class AutoCompleteEngine:
                         "label": "正在连接官方模板…",
                     }
                 )
-            data = client.download(
+            dest = os.path.join(self.work_dir, "template")
+            if os.path.isdir(dest):
+                shutil.rmtree(dest, ignore_errors=True)
+            tpl_size = self._fetch_package(
                 client.resolve_cdn_url(base, url),
-                timeout=300,
-                cancel=self.cancel,
-                on_progress=on_dl if on_progress else None,
+                dest,
+                on_dl if on_progress else None,
             )
             if on_progress:
                 on_progress(
@@ -1336,20 +1339,47 @@ class AutoCompleteEngine:
                         "progress": 7,
                         "pkg_index": 0,
                         "pkg_total": len(homework.get("contents") or []),
-                        "bytes_done": len(data),
-                        "bytes_total": len(data),
-                        "total_bytes_done": len(data),
+                        "bytes_done": tpl_size,
+                        "bytes_total": tpl_size,
+                        "total_bytes_done": tpl_size,
                         "speed_bps": 0,
                         "label": "正在解压官方模板…",
                     }
                 )
-            dest = os.path.join(self.work_dir, "template")
-            if os.path.isdir(dest):
-                shutil.rmtree(dest, ignore_errors=True)
-            client.extract_zip(data, dest)
             return _find_res_json(dest)
         except Ets100Error:
             return None
+
+    def _fetch_package(self, url: str, dest: str, on_progress=None) -> int:
+        """把一个资源包里的 json 落到 dest，返回写入字节数。
+
+        优先走 HTTP Range 只取需要的那几 KB（资源包 99.8% 的体积是音视频素材）；
+        CDN 不支持分段下载时回退到整包下载 + 全量解压，两条路产出完全一致。
+        """
+        try:
+            entries = client.fetch_zip_entries(url, cancel=self.cancel)
+        except client.RangeUnavailable:
+            entries = None
+        if entries is not None:
+            written = client.write_zip_entries(entries, dest)
+            if on_progress is not None:
+                on_progress(written, written)
+            return written
+
+        archive_path = os.path.join(
+            self.work_dir, "pkgcache", os.urandom(6).hex() + ".zip"
+        )
+        try:
+            size = client.download_to_file(
+                url, archive_path, cancel=self.cancel, on_progress=on_progress
+            )
+            client.extract_zip_from_path(archive_path, dest, skip_media=True)
+            return size
+        finally:
+            try:
+                os.remove(archive_path)
+            except OSError:
+                pass
 
     def download_paper(
         self,
@@ -1445,26 +1475,28 @@ class AutoCompleteEngine:
                     }
                 )
 
+            staging = os.path.join(dest, f".staging_{index:02d}")
+            target = os.path.join(dest, f"paper_{index:02d}")
             try:
-                data = client.download(
+                pkg_size = self._fetch_package(
                     full_url,
-                    cancel=self.cancel,
-                    on_progress=on_pkg_dl if on_progress else None,
+                    staging,
+                    on_pkg_dl if on_progress else None,
                 )
             except Ets100Error as exc:
                 if self.stopped():
                     raise TaskCancelled("任务已终止（下载资源包）") from exc
                 raise AutoCompleteError(f"下载作业资源失败：{exc}") from exc
 
-            cumulative_bytes += len(data)
+            cumulative_bytes += pkg_size
             emit(
                 {
                     "phase": "extracting",
                     "progress": int(pkg_base + dl_span),
                     "pkg_index": index + 1,
                     "pkg_total": pkg_total,
-                    "bytes_done": len(data),
-                    "bytes_total": len(data),
+                    "bytes_done": pkg_size,
+                    "bytes_total": pkg_size,
                     "total_bytes_done": cumulative_bytes,
                     "speed_bps": 0,
                     "label": f"正在解密解压资源包 {index + 1}/{pkg_total}…",
@@ -1475,9 +1507,6 @@ class AutoCompleteEngine:
             # material/。同名文件会互相覆盖，所以每份必须落在自己的子目录里。
             # 解析器正是把「根目录下的每个子目录」当成一份资源包，并据此判定地区
             # （3/7/10/13 份），因此这里不能合并到同一个目录。
-            staging = os.path.join(dest, f".staging_{index:02d}")
-            target = os.path.join(dest, f"paper_{index:02d}")
-            client.extract_zip(data, staging)
             # 个别包会多套一层包装目录，压平成「paper_i 就是包根」，
             # 否则解析器会把包装目录当成包、在里面找不到 content.json 而整包跳过。
             true_root = _paper_root(staging)
@@ -1493,8 +1522,8 @@ class AutoCompleteEngine:
                     "progress": int(pkg_base + pkg_span),
                     "pkg_index": index + 1,
                     "pkg_total": pkg_total,
-                    "bytes_done": len(data),
-                    "bytes_total": len(data),
+                    "bytes_done": pkg_size,
+                    "bytes_total": pkg_size,
                     "total_bytes_done": cumulative_bytes,
                     "speed_bps": 0,
                     "label": f"资源包 {index + 1}/{pkg_total} 已就绪",
