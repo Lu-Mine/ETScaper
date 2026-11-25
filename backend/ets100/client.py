@@ -11,11 +11,12 @@ import hashlib
 import io
 import json
 import os
+import threading
 import time
 import urllib3
 import uuid
 import zipfile
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -45,7 +46,19 @@ ZIP_SEED_END = 144  # 排他上界：footer[16:144] == 128 字节
 # CDN 证书是签给 default.chinanetcenter.com 的，校验必然失败（App 里也是 TrustAll）
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-_session = requests.Session()
+_DEFAULT_SESSION = requests.Session()
+_session = _DEFAULT_SESSION
+_thread_local = threading.local()
+
+
+def _http_session():
+    if _session is not _DEFAULT_SESSION:
+        return _session
+    sess = getattr(_thread_local, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        _thread_local.session = sess
+    return sess
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +202,7 @@ def post(route: str, params: dict, timeout: int = TIMEOUT) -> dict:
         "Accept": "*/*",
     }
     try:
-        resp = _session.post(
+        resp = _http_session().post(
             url,
             data=payload.encode("utf-8"),
             headers=headers,
@@ -211,7 +224,7 @@ def post_raw(route: str, params: dict, timeout: int = TIMEOUT) -> dict:
     """不校验 code、直接返回整包响应（排查用）。"""
     url = f"{API_BASE_URL}/{route.lstrip('/')}"
     payload = build_payload(route, params)
-    resp = _session.post(
+    resp = _http_session().post(
         url,
         data=payload.encode("utf-8"),
         headers={
@@ -252,35 +265,50 @@ def resolve_cdn_url(base_url: str, content_url: str) -> str:
     return base.rstrip("/") + suffix
 
 
-def download(url: str, timeout: int = 120, cancel=None) -> bytes:
-    """下载资源包；传入 cancel（threading.Event）时可在分块之间中断。
+def download(
+    url: str,
+    timeout: int = 120,
+    cancel=None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> bytes:
+    """下载资源包；支持 cancel 中断与 on_progress(downloaded_bytes, total_bytes) 实时回调。
 
-    大包动辄十几 MB，旧实现要等整包落地才知道该不该继续；这里改成流式读取，
-    每 64 KB 检查一次取消标记，终止任务能立刻生效。
+    大包动辄十几 MB，流式读取每 32 KB 检查一次取消标记并汇报真实字节进度。
     """
     host = "cdn.subject.ets100.com" if "cdn.subject.ets100.com" in url else "api.ets100.com"
+    streaming = cancel is not None or on_progress is not None
     try:
-        resp = _session.get(
+        resp = _http_session().get(
             url,
             headers={"Host": host, "User-Agent": "libcurl-agent/1.0", "Accept": "*/*"},
             timeout=timeout,
             verify=False,
-            stream=cancel is not None,
+            stream=streaming,
         )
     except requests.RequestException as exc:
         raise Ets100Error(f"下载失败：{exc}") from exc
     if resp.status_code != 200:
         raise Ets100Error(f"下载失败：HTTP {resp.status_code}")
-    if cancel is None:
+    if not streaming:
         return resp.content
+
+    headers = getattr(resp, "headers", None) or {}
+    raw_len = (headers.get("content-length") or headers.get("Content-Length") or "").strip()
+    total_bytes = int(raw_len) if raw_len.isdigit() else 0
+    downloaded = 0
+    if on_progress is not None:
+        on_progress(0, total_bytes)
 
     chunks = bytearray()
     try:
-        for chunk in resp.iter_content(chunk_size=65536):
-            if cancel.is_set():
+        for chunk in resp.iter_content(chunk_size=32768):
+            if cancel is not None and cancel.is_set():
                 raise Ets100Error("下载已终止")
             if chunk:
                 chunks += chunk
+                downloaded += len(chunk)
+                if on_progress is not None:
+                    on_progress(downloaded, total_bytes)
     finally:
         resp.close()
     return bytes(chunks)
@@ -334,7 +362,7 @@ def oss_upload_form(
     last_error: Exception | None = None
     for attempt in range(3):
         try:
-            resp = _session.post(
+            resp = _http_session().post(
                 base,
                 data=body,
                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},

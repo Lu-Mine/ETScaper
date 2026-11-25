@@ -366,6 +366,13 @@ def get_homework_list(token: str, parent_account_id: str, status: str = STATUS_C
                 "use_time": int(item.get("use_time") or 0),
                 "status": str(item.get("status") or status),
                 "end_time": str(item.get("end_time") or ""),
+                "start_time": str(
+                    item.get("start_time")
+                    or item.get("begin_time")
+                    or item.get("create_time")
+                    or item.get("publish_time")
+                    or ""
+                ),
                 # 官方模板包：逐题分值 / 题型名 / 题号顺序的权威来源
                 "template": {
                     "url": str((struct.get("template") or {}).get("url") or ""),

@@ -871,3 +871,455 @@ def map_official_res_to_questions(official_res: dict | None, questions: list) ->
         "mode": mode,
         "legacy_match": legacy_match,
     }
+
+
+def normalize_section_name(name: Any) -> str:
+    """Normalize section titles consistently with the UI (e.g. merge 朗读句子 1/2)."""
+    text = str(name or "").strip()
+    if re.match(r"^朗读句子(?:\s*\d+|\s*[（(]\d+[)）])$", text):
+        return "朗读句子"
+    return text
+
+
+def get_question_section_name(question: Any) -> str:
+    raw = (
+        _question_attr(question, "section_caption", "")
+        or _question_attr(question, "type_name", "")
+        or _question_attr(question, "category", "")
+    )
+    return normalize_section_name(raw) or "未分类题目"
+
+
+def _fmt_num(value: float) -> str:
+    rounded = round(float(value), 3)
+    if rounded == int(rounded):
+        return str(int(rounded))
+    return f"{rounded:.3f}".rstrip("0").rstrip(".")
+
+
+def _objective_subset_sums(points: list[float]) -> list[float]:
+    """Return sorted achievable sums (in points) for all-or-nothing questions."""
+    cents_list = [max(0, int(round(max(0.0, float(p)) * 100.0))) for p in points if float(p) > 0.0]
+    if not cents_list:
+        return [0.0]
+    if len(set(cents_list)) == 1:
+        unit = cents_list[0]
+        return [round(k * unit / 100.0, 2) for k in range(len(cents_list) + 1)]
+    if sum(cents_list) > 100000:
+        step = math.gcd(*cents_list)
+        total = sum(cents_list)
+        return [round(c / 100.0, 2) for c in range(0, total + 1, step)]
+    sums = {0}
+    for c in cents_list:
+        sums |= {s + c for s in sums}
+    return [round(s / 100.0, 2) for s in sorted(sums)]
+
+
+def _oral_valid_scores(max_score: float) -> list[float]:
+    """Return sorted achievable scores stepped by GRADUATION (0.125) up to max_score."""
+    ceiling = max(0.0, float(max_score))
+    if ceiling <= 0.0:
+        return [0.0]
+    steps = int(math.floor((ceiling + 1e-9) / GRADUATION))
+    values = [round(s * GRADUATION, 3) for s in range(steps + 1)]
+    rounded_max = round2(ceiling)
+    if not values or abs(values[-1] - rounded_max) > 1e-4:
+        if values and values[-1] > rounded_max:
+            values = [v for v in values if v < rounded_max - 1e-4]
+        values.append(rounded_max)
+    return values
+
+
+def describe_section_granularity(points: list[float], objective_flags: list[bool]) -> dict:
+    """Compute section scoring kind, step granularity, and valid achievable scores."""
+    obj_points = [round2(float(p)) for p, flag in zip(points, objective_flags) if flag and float(p) > 0.0]
+    oral_points = [round2(float(p)) for p, flag in zip(points, objective_flags) if not flag and float(p) > 0.0]
+    max_score = round2(sum(max(0.0, float(p)) for p in points))
+
+    if obj_points and not oral_points:
+        kind = "objective"
+        valid_scores = _objective_subset_sums(obj_points)
+        unique_pts = sorted(set(obj_points))
+        if len(unique_pts) == 1:
+            granularity = unique_pts[0]
+            label = f"客观题 · 每题 {_fmt_num(granularity)} 分（仅全对或零分）"
+        else:
+            cents = [max(1, int(round(p * 100.0))) for p in unique_pts]
+            granularity = round(math.gcd(*cents) / 100.0, 2)
+            pts_desc = " / ".join(f"{_fmt_num(p)}分" for p in unique_pts)
+            label = f"客观题 · 含 {pts_desc}（仅按小题组合得分）"
+    elif oral_points and not obj_points:
+        kind = "oral"
+        granularity = GRADUATION
+        valid_scores = _oral_valid_scores(max_score)
+        label = f"口语题 · 最小粒度 {_fmt_num(GRADUATION)} 分（1/8 分连续评分）"
+    elif obj_points and oral_points:
+        kind = "mixed"
+        granularity = GRADUATION
+        obj_sums = _objective_subset_sums(obj_points)
+        oral_max = round2(sum(oral_points))
+        oral_vals = _oral_valid_scores(oral_max)
+        combined = {round(o + r, 3) for o in obj_sums for r in oral_vals}
+        valid_scores = sorted(combined)
+        label = f"混合题型 · 客观题按题计分 + 口语题 {_fmt_num(GRADUATION)} 分档"
+    else:
+        kind = "oral"
+        granularity = GRADUATION
+        valid_scores = [0.0]
+        label = f"最小粒度 {_fmt_num(GRADUATION)} 分"
+
+    return {
+        "kind": kind,
+        "granularity": granularity,
+        "granularity_label": label,
+        "valid_scores": valid_scores,
+        "max_score": max_score,
+    }
+
+
+def group_questions_into_sections(
+    questions: list[Any],
+    full_points: list[float] | None = None,
+    objective_flags: list[bool] | None = None,
+) -> list[dict]:
+    """Group ordered questions into display sections with scoring granularity metadata."""
+    sections: list[dict] = []
+    for idx, q in enumerate(questions):
+        name = get_question_section_name(q)
+        pt = (
+            float(full_points[idx])
+            if full_points is not None and idx < len(full_points)
+            else float(_question_attr(q, "point", 0.0) or 0.0)
+        )
+        if objective_flags is not None and idx < len(objective_flags):
+            is_obj = bool(objective_flags[idx])
+        else:
+            is_obj = classify_question_type(
+                str(_question_attr(q, "category", "") or ""),
+                str(_question_attr(q, "type_name", "") or ""),
+                list(_question_attr(q, "options", []) or []),
+            )[1]
+        if not sections or sections[-1]["name"] != name:
+            sections.append({
+                "index": len(sections),
+                "name": name,
+                "question_indices": [idx],
+                "question_points": [round2(pt)],
+                "objective_flags": [is_obj],
+            })
+        else:
+            last = sections[-1]
+            last["question_indices"].append(idx)
+            last["question_points"].append(round2(pt))
+            last["objective_flags"].append(is_obj)
+
+    for sec in sections:
+        info = describe_section_granularity(sec["question_points"], sec["objective_flags"])
+        sec["question_count"] = len(sec["question_indices"])
+        sec["max_score"] = info["max_score"]
+        sec["kind"] = info["kind"]
+        sec["granularity"] = info["granularity"]
+        sec["granularity_label"] = info["granularity_label"]
+        sec["valid_scores"] = info["valid_scores"]
+        sec.pop("objective_flags", None)
+    return sections
+
+
+def _pick_objective_subset(points: list[float], target_score: float, rng: _JavaRandom) -> list[bool]:
+    """Choose an all-or-nothing subset of objective questions closest to target_score."""
+    count = len(points)
+    if count == 0:
+        return []
+    cents = [max(0, int(round(max(0.0, float(p)) * 100.0))) for p in points]
+    positive_indices = [i for i, c in enumerate(cents) if c > 0]
+    if not positive_indices:
+        return [False] * count
+
+    total_cents = sum(cents[i] for i in positive_indices)
+    target_cents = max(0, min(total_cents, int(round(max(0.0, float(target_score)) * 100.0))))
+    if target_cents == 0:
+        return [False] * count
+    if target_cents >= total_cents:
+        return [c > 0 for c in cents]
+
+    # Fast exact randomized selection when all positive questions share the same point value.
+    unique_pos = {cents[i] for i in positive_indices}
+    if len(unique_pos) == 1:
+        unit = next(iter(unique_pos))
+        k = max(0, min(len(positive_indices), int(_kotlin_round(target_cents / unit))))
+        pool = list(positive_indices)
+        chosen_set: set[int] = set()
+        for _ in range(k):
+            pick_pos = rng.next_int(len(pool))
+            chosen_set.add(pool.pop(pick_pos))
+        return [i in chosen_set for i in range(count)]
+
+    # Randomized DP for heterogeneous question points within a section.
+    if total_cents <= 100000 and len(positive_indices) <= 80:
+        order = list(positive_indices)
+        for i in range(len(order) - 1, 0, -1):
+            j = rng.next_int(i + 1)
+            order[i], order[j] = order[j], order[i]
+        reachable: dict[int, tuple[int, int] | None] = {0: None}
+        for idx in order:
+            c = cents[idx]
+            for s in list(reachable.keys()):
+                nxt = s + c
+                if nxt not in reachable:
+                    reachable[nxt] = (s, idx)
+        best_sum = min(reachable.keys(), key=lambda s: (abs(s - target_cents), -s))
+        chosen_set = set()
+        cur = best_sum
+        while cur > 0 and reachable[cur] is not None:
+            prev_sum, idx = reachable[cur]  # type: ignore[misc]
+            chosen_set.add(idx)
+            cur = prev_sum
+        return [i in chosen_set for i in range(count)]
+
+    # Large fallback: reuse calc_target_ise_scores_by_full binary selection.
+    _, awarded = calc_target_ise_scores_by_full(
+        (target_cents / total_cents * 100.0), points, [True] * count, rng.next_int(1 << 30)
+    )
+    return [awarded[i] > 0.0 for i in range(count)]
+
+
+def _tighten_oral_slots(
+    slots: list[int],
+    max_slots: list[int],
+    full_points: list[float],
+    target_total: float,
+) -> list[int]:
+    """Perform single-slot refinements so sum of official contributions is as close to target_total as possible."""
+    count = len(full_points)
+    if count == 0:
+        return slots
+    slots = list(slots)
+    cur_contribs = [_contribution_for_score_slot(slots[i], full_points[i]) for i in range(count)]
+    cur_sum = sum(cur_contribs)
+    cur_err = abs(cur_sum - target_total)
+    for _ in range(4 * count + 8):
+        if cur_err <= 0.011:
+            break
+        best_idx = -1
+        best_next_slot = -1
+        best_new_err = cur_err
+        best_new_contrib = 0.0
+        for i in range(count):
+            for delta in (-1, 1):
+                nxt = slots[i] + delta
+                if nxt < 0 or nxt > max_slots[i]:
+                    continue
+                new_contrib = _contribution_for_score_slot(nxt, full_points[i])
+                new_sum = cur_sum - cur_contribs[i] + new_contrib
+                new_err = abs(new_sum - target_total)
+                if new_err + 1e-6 < best_new_err:
+                    best_new_err = new_err
+                    best_idx = i
+                    best_next_slot = nxt
+                    best_new_contrib = new_contrib
+        if best_idx < 0:
+            break
+        slots[best_idx] = best_next_slot
+        cur_sum = cur_sum - cur_contribs[best_idx] + best_new_contrib
+        cur_contribs[best_idx] = best_new_contrib
+        cur_err = best_new_err
+    return slots
+
+
+def allocate_section_scores(
+    target_score: float,
+    full_points: list[float],
+    objective_flags: list[bool],
+    seed: int,
+) -> tuple[list[float], list[float]]:
+    """Allocate target_score within a single section respecting question-type granularity."""
+    count = len(full_points)
+    if count <= 0:
+        return [], []
+    sec_full = round2(sum(max(0.0, float(p)) for p in full_points))
+    if sec_full <= 0.0:
+        return [5.0] * count, [0.0] * count
+
+    clamped_target = max(0.0, min(sec_full, float(target_score)))
+    if clamped_target <= 0.0:
+        return [0.0] * count, [0.0] * count
+    if clamped_target >= sec_full - 1e-6:
+        ise_out = []
+        aw_out = []
+        for i, pt in enumerate(full_points):
+            p = max(0.0, float(pt))
+            if p <= 0.0:
+                ise_out.append(5.0)
+                aw_out.append(0.0)
+            elif objective_flags[i]:
+                ise_out.append(5.0)
+                aw_out.append(round2(p))
+            else:
+                ms = max(0, math.ceil(p / GRADUATION))
+                ise_out.append(_ise_for_score_slot(ms, p))
+                aw_out.append(round2(p))
+        return ise_out, aw_out
+
+    rng = _JavaRandom(seed)
+    obj_indices = [i for i in range(count) if objective_flags[i] and full_points[i] > 0.0]
+    oral_indices = [i for i in range(count) if not objective_flags[i] and full_points[i] > 0.0]
+
+    ise_scores = [0.0] * count
+    awarded_scores = [0.0] * count
+
+    if obj_indices and not oral_indices:
+        obj_pts = [full_points[i] for i in obj_indices]
+        chosen = _pick_objective_subset(obj_pts, clamped_target, rng)
+        for pos, idx in enumerate(obj_indices):
+            if chosen[pos]:
+                ise_scores[idx] = 5.0
+                awarded_scores[idx] = round2(full_points[idx])
+            else:
+                ise_scores[idx] = 0.0
+                awarded_scores[idx] = 0.0
+        return ise_scores, awarded_scores
+
+    if oral_indices and not obj_indices:
+        oral_pts = [full_points[i] for i in oral_indices]
+        oral_full = sum(oral_pts)
+        max_slots = [max(0, math.ceil(max(0.0, p) / GRADUATION)) for p in oral_pts]
+        rate_pct = (clamped_target / oral_full * 100.0) if oral_full > 0 else 0.0
+        oral_ise, oral_aw = calc_target_ise_scores_by_full(
+            rate_pct, oral_pts, [False] * len(oral_pts), seed
+        )
+        oral_ise, oral_aw = reconcile_ise_scores_to_target(
+            oral_ise, oral_aw, oral_pts, clamped_target, [False] * len(oral_pts)
+        )
+        slots = [
+            max(0, min(max_slots[i], int(_kotlin_round(oral_aw[i] / GRADUATION))))
+            for i in range(len(oral_pts))
+        ]
+        slots = _tighten_oral_slots(slots, max_slots, oral_pts, clamped_target)
+        for pos, idx in enumerate(oral_indices):
+            ise_scores[idx] = _ise_for_score_slot(slots[pos], oral_pts[pos])
+            awarded_scores[idx] = _awarded_for_score_slot(slots[pos], oral_pts[pos])
+        return ise_scores, awarded_scores
+
+    # Mixed section: pick best achievable (obj_sum, oral_target) split.
+    obj_pts = [full_points[i] for i in obj_indices]
+    oral_pts = [full_points[i] for i in oral_indices]
+    oral_full = round2(sum(oral_pts))
+    obj_sums = _objective_subset_sums(obj_pts)
+    desired_obj_ratio = clamped_target / sec_full
+    best_obj_sum = min(
+        obj_sums,
+        key=lambda o: (
+            abs((o + max(0.0, min(oral_full, clamped_target - o))) - clamped_target),
+            abs((o / max(1e-9, sum(obj_pts))) - desired_obj_ratio),
+        ),
+    )
+    oral_target = max(0.0, min(oral_full, clamped_target - best_obj_sum))
+
+    sub_ise, sub_aw = allocate_section_scores(best_obj_sum, obj_pts, [True] * len(obj_pts), seed)
+    for pos, idx in enumerate(obj_indices):
+        ise_scores[idx] = sub_ise[pos]
+        awarded_scores[idx] = sub_aw[pos]
+
+    oral_ise, oral_aw = allocate_section_scores(oral_target, oral_pts, [False] * len(oral_pts), seed ^ 0x9E3779B9)
+    for pos, idx in enumerate(oral_indices):
+        ise_scores[idx] = oral_ise[pos]
+        awarded_scores[idx] = oral_aw[pos]
+
+    return ise_scores, awarded_scores
+
+
+def allocate_by_section_targets(
+    questions: list[Any],
+    section_targets: list[dict],
+    full_points: list[float],
+    objective_flags: list[bool],
+    default_ratio: float,
+    seed: int,
+) -> tuple[list[float], list[float], list[dict]]:
+    """Allocate scores across all sections using custom per-section targets."""
+    count = len(questions)
+    ise_scores = [0.0] * count
+    awarded_scores = [0.0] * count
+    sections = group_questions_into_sections(questions, full_points, objective_flags)
+
+    # Match incoming section_targets to parsed sections deterministically.
+    matched_targets: dict[int, dict] = {}
+    used_payload_indices: set[int] = set()
+
+    # Pass 1: exact question_indices or section index match with compatible name.
+    for sec in sections:
+        sec_idx = sec["index"]
+        sec_set = set(sec["question_indices"])
+        for p_idx, item in enumerate(section_targets):
+            if p_idx in used_payload_indices:
+                continue
+            q_idxs = item.get("question_indices")
+            if isinstance(q_idxs, list) and q_idxs and set(int(x) for x in q_idxs) == sec_set:
+                matched_targets[sec_idx] = item
+                used_payload_indices.add(p_idx)
+                break
+
+    # Pass 2: match by explicit index (with name check if provided).
+    for sec in sections:
+        sec_idx = sec["index"]
+        if sec_idx in matched_targets:
+            continue
+        for p_idx, item in enumerate(section_targets):
+            if p_idx in used_payload_indices:
+                continue
+            item_index = item.get("index")
+            item_name = normalize_section_name(item.get("name") or "")
+            if item_index is not None and int(item_index) == sec_idx and (not item_name or item_name == sec["name"]):
+                matched_targets[sec_idx] = item
+                used_payload_indices.add(p_idx)
+                break
+
+    # Pass 3: match remaining by normalized section name in order.
+    for sec in sections:
+        sec_idx = sec["index"]
+        if sec_idx in matched_targets:
+            continue
+        for p_idx, item in enumerate(section_targets):
+            if p_idx in used_payload_indices:
+                continue
+            item_name = normalize_section_name(item.get("name") or "")
+            if item_name and item_name == sec["name"]:
+                matched_targets[sec_idx] = item
+                used_payload_indices.add(p_idx)
+                break
+
+    section_summary: list[dict] = []
+    for sec in sections:
+        sec_idx = sec["index"]
+        idxs = sec["question_indices"]
+        sec_pts = [full_points[i] for i in idxs]
+        sec_flags = [objective_flags[i] for i in idxs]
+        sec_full = round2(sum(sec_pts))
+        item = matched_targets.get(sec_idx)
+        if item is not None:
+            raw_target = float(item.get("target_score", 0.0) or 0.0)
+            submitted_max = item.get("max_score")
+            if submitted_max is not None and float(submitted_max) > 0.0 and abs(float(submitted_max) - sec_full) > 0.02:
+                raw_target = raw_target * (sec_full / float(submitted_max))
+            sec_target = max(0.0, min(sec_full, raw_target))
+        else:
+            sec_target = round2(sec_full * max(0.0, min(float(default_ratio), 1.0)))
+
+        sec_ise, sec_aw = allocate_section_scores(
+            sec_target, sec_pts, sec_flags, seed + sec_idx * 1009
+        )
+        for pos, q_idx in enumerate(idxs):
+            ise_scores[q_idx] = sec_ise[pos]
+            awarded_scores[q_idx] = sec_aw[pos]
+
+        section_summary.append({
+            "index": sec_idx,
+            "name": sec["name"],
+            "kind": sec["kind"],
+            "question_count": sec["question_count"],
+            "target_score": round2(sec_target),
+            "awarded_score": round2(sum(sec_aw)),
+            "max_score": sec_full,
+        })
+
+    return ise_scores, awarded_scores, section_summary

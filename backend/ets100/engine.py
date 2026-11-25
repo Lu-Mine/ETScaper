@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import os
@@ -791,6 +792,8 @@ class AutoCompleteEngine:
         homework: dict,
         target_ratio: float = 0.95,
         on_stage: ProgressFn | None = None,
+        use_time: int | None = None,
+        section_scores: list[dict] | None = None,
     ) -> dict:
         stage = on_stage or (lambda *args: None)
         self.check_cancel("启动前")
@@ -799,8 +802,20 @@ class AutoCompleteEngine:
         stage(0, 5, STAGE_LABELS[0], 0, 0)
 
         # ── 阶段 2：下载资源包 + 解析出题 ──
-        stage(1, 15, STAGE_LABELS[1], 0, 0)
-        paper_result = self.download_paper(homework)
+        stage(1, 10, STAGE_LABELS[1], 0, 0)
+        if "on_progress" in inspect.signature(self.download_paper).parameters:
+            paper_result = self.download_paper(
+                homework,
+                on_progress=lambda info: stage(
+                    1,
+                    10 + int(info.get("progress", 0) * 0.15),
+                    f"[2/8] {info.get('label') or '正在下载资源包...'}",
+                    int(info.get("pkg_index") or 0),
+                    int(info.get("pkg_total") or 0),
+                ),
+            )
+        else:
+            paper_result = self.download_paper(homework)
         questions = list(paper_result.questions)
         if not questions:
             raise AutoCompleteError("作业解析后没有任何题目，请确认该作业包含可作答的题型")
@@ -872,8 +887,6 @@ class AutoCompleteEngine:
             raise AutoCompleteError("该作业缺少卷面总分，无法生成目标分")
 
         ratio = max(0.0, min(target_ratio, 0.95))
-        target_total = round2(paper_total * ratio)
-        auto_target_rate = (target_total / paper_total * 100.0) if paper_total > 0 else 0.0
 
         # ── 目标 ISE + 配平（客观题只给 0 / 满分）──
         all_or_nothing = [
@@ -884,22 +897,52 @@ class AutoCompleteEngine:
             )[1]
             for q in questions
         ]
-        ise_scores, awarded_scores = scoring.calc_target_ise_scores_by_full(
-            target_rate_percent=auto_target_rate,
-            full_points=full_points.points,
-            all_or_nothing=all_or_nothing,
-            seed=random.randrange(1 << 62),
-        )
-        ise_scores, awarded_scores = scoring.reconcile_ise_scores_to_target(
-            ise_scores=ise_scores,
-            awarded_scores=awarded_scores,
-            full_points=full_points.points,
-            target_total=target_total,
-            objective_flags=all_or_nothing,
-        )
+        custom_sections = [dict(item) for item in (section_scores or []) if isinstance(item, dict)]
+        score_mode = "sections" if custom_sections else "ratio"
+        section_results: list[dict] = []
+
+        if custom_sections:
+            ise_scores, awarded_scores, section_results = scoring.allocate_by_section_targets(
+                questions=questions,
+                section_targets=custom_sections,
+                full_points=full_points.points,
+                objective_flags=all_or_nothing,
+                default_ratio=ratio,
+                seed=random.randrange(1 << 62),
+            )
+            target_total = round2(sum(awarded_scores))
+        else:
+            target_total = round2(paper_total * ratio)
+            auto_target_rate = (target_total / paper_total * 100.0) if paper_total > 0 else 0.0
+            ise_scores, awarded_scores = scoring.calc_target_ise_scores_by_full(
+                target_rate_percent=auto_target_rate,
+                full_points=full_points.points,
+                all_or_nothing=all_or_nothing,
+                seed=random.randrange(1 << 62),
+            )
+            ise_scores, awarded_scores = scoring.reconcile_ise_scores_to_target(
+                ise_scores=ise_scores,
+                awarded_scores=awarded_scores,
+                full_points=full_points.points,
+                target_total=target_total,
+                objective_flags=all_or_nothing,
+            )
         if len(ise_scores) != len(questions) or len(awarded_scores) != len(questions):
             ise_scores = [0.0] * len(questions)
             awarded_scores = list(full_points.points)
+        if not section_results:
+            for sec in scoring.group_questions_into_sections(questions, full_points.points, all_or_nothing):
+                idxs = sec["question_indices"]
+                sec_awarded = round2(sum(awarded_scores[i] for i in idxs if i < len(awarded_scores)))
+                section_results.append({
+                    "index": sec["index"],
+                    "name": sec["name"],
+                    "kind": sec["kind"],
+                    "question_count": sec["question_count"],
+                    "target_score": sec_awarded,
+                    "awarded_score": sec_awarded,
+                    "max_score": sec["max_score"],
+                })
 
         # ppr-res：非 PK / 非模拟卷才有
         if not is_pk_or_vocab and questions:
@@ -930,6 +973,10 @@ class AutoCompleteEngine:
         section_wise_orders = _section_wise_orders(questions)
 
         cumulative_use_time = 0
+        custom_total_time = max(1, int(use_time)) if use_time is not None and int(use_time) > 0 else None
+        time_weights = [10 if flag else 15 for flag in all_or_nothing]
+        total_time_weight = sum(time_weights) or max(1, len(questions))
+        cum_time_weight = 0
         question_results: list[dict] = []
 
         for index, question in enumerate(questions):
@@ -951,7 +998,15 @@ class AutoCompleteEngine:
                 str(getattr(question, "type_name", "") or ""),
                 list(getattr(question, "options", []) or []),
             )
-            cumulative_use_time += 10 if is_choose else 15
+            cum_time_weight += time_weights[index] if index < len(time_weights) else (10 if is_choose else 15)
+            if custom_total_time is not None:
+                if index == len(questions) - 1:
+                    cumulative_use_time = custom_total_time
+                else:
+                    projected = max(1, int(round(custom_total_time * cum_time_weight / total_time_weight)))
+                    cumulative_use_time = max(cumulative_use_time, min(custom_total_time, projected))
+            else:
+                cumulative_use_time += 10 if is_choose else 15
 
             client_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             answers = list(getattr(question, "answers", []) or [])
@@ -1172,14 +1227,18 @@ class AutoCompleteEngine:
             "score": reported_score,
             "max_score": paper_total,
             "score_rate": round4(reported_score / paper_total) if paper_total > 0 else 0.0,
+            "score_mode": score_mode,
             "target_total": target_total,
+            "target_use_time": custom_total_time,
             "use_time": readback.use_time if readback.use_time is not None else final_use_time,
+            "reported_use_time": final_use_time,
             "official_point": official_point,
             "official_use_time": readback.use_time,
             "official_submit_time": readback.submit_time,
             "completed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "tts": dict(self.tts_stats),
             "diagnostics": self.diagnostics,
+            "section_results": section_results,
             "question_results": question_results,
         }
 
@@ -1187,7 +1246,19 @@ class AutoCompleteEngine:
     # 下载 + 解析
     # ------------------------------------------------------------------
 
-    def fetch_template_res(self, homework: dict) -> dict | None:
+    @staticmethod
+    def _fmt_bytes(num: int) -> str:
+        if num < 1024:
+            return f"{num} B"
+        if num < 1024 * 1024:
+            return f"{num / 1024:.1f} KB"
+        return f"{num / (1024 * 1024):.2f} MB"
+
+    def fetch_template_res(
+        self,
+        homework: dict,
+        on_progress: Callable[[dict], None] | None = None,
+    ) -> dict | None:
         """下载官方模板包，取其中的 res.json。
 
         作业列表的 `struct.template.url` 指向这份包。res.json 里 exam_type_list
@@ -1198,8 +1269,80 @@ class AutoCompleteEngine:
         if not url:
             return None
         base = homework.get("base_url") or client.CDN_BASE_URL
+        last_emit = 0.0
+        last_bytes = 0
+        last_time = time.monotonic()
+        speed_bps = 0
+
+        def on_dl(done_b: int, total_b: int) -> None:
+            nonlocal last_emit, last_bytes, last_time, speed_bps
+            if not on_progress:
+                return
+            now = time.monotonic()
+            dt = now - last_time
+            if dt >= 0.25:
+                inst = (done_b - last_bytes) / dt
+                speed_bps = int(inst if speed_bps == 0 else speed_bps * 0.6 + inst * 0.4)
+                last_bytes = done_b
+                last_time = now
+            if now - last_emit < 0.08 and (total_b <= 0 or done_b < total_b):
+                return
+            last_emit = now
+            frac = min(1.0, done_b / total_b) if total_b > 0 else min(0.9, 1.0 - 1.0 / (1.0 + done_b / 131072.0))
+            size_text = (
+                f"{self._fmt_bytes(done_b)} / {self._fmt_bytes(total_b)}"
+                if total_b > 0
+                else self._fmt_bytes(done_b)
+            )
+            on_progress(
+                {
+                    "phase": "template",
+                    "progress": max(1, int(1 + 5 * frac)),
+                    "pkg_index": 0,
+                    "pkg_total": len(homework.get("contents") or []),
+                    "bytes_done": done_b,
+                    "bytes_total": total_b,
+                    "total_bytes_done": done_b,
+                    "speed_bps": speed_bps,
+                    "label": f"正在下载官方模板 ({size_text})…",
+                }
+            )
+
         try:
-            data = client.download(client.resolve_cdn_url(base, url), timeout=300)
+            if on_progress:
+                on_progress(
+                    {
+                        "phase": "template",
+                        "progress": 1,
+                        "pkg_index": 0,
+                        "pkg_total": len(homework.get("contents") or []),
+                        "bytes_done": 0,
+                        "bytes_total": 0,
+                        "total_bytes_done": 0,
+                        "speed_bps": 0,
+                        "label": "正在连接官方模板…",
+                    }
+                )
+            data = client.download(
+                client.resolve_cdn_url(base, url),
+                timeout=300,
+                cancel=self.cancel,
+                on_progress=on_dl if on_progress else None,
+            )
+            if on_progress:
+                on_progress(
+                    {
+                        "phase": "template",
+                        "progress": 7,
+                        "pkg_index": 0,
+                        "pkg_total": len(homework.get("contents") or []),
+                        "bytes_done": len(data),
+                        "bytes_total": len(data),
+                        "total_bytes_done": len(data),
+                        "speed_bps": 0,
+                        "label": "正在解压官方模板…",
+                    }
+                )
             dest = os.path.join(self.work_dir, "template")
             if os.path.isdir(dest):
                 shutil.rmtree(dest, ignore_errors=True)
@@ -1208,14 +1351,23 @@ class AutoCompleteEngine:
         except Ets100Error:
             return None
 
-    def download_paper(self, homework: dict) -> paper.Paper:
+    def download_paper(
+        self,
+        homework: dict,
+        on_progress: Callable[[dict], None] | None = None,
+    ) -> paper.Paper:
         base_url = homework.get("base_url") or client.CDN_BASE_URL
         contents = homework.get("contents") or []
         questions: list = []
         self._contents_total = len(contents)
+
+        def emit(info: dict) -> None:
+            if on_progress:
+                on_progress(info)
+
         # 官方模板包 res.json：逐题分值、题型名、题号顺序的权威来源。
         # 有了它就不需要把卷面分往题数上摊平了（上海卷 1 分题、1.5 分题混排全靠这份表）。
-        res_json = self.fetch_template_res(homework)
+        res_json = self.fetch_template_res(homework, on_progress=on_progress)
         total_score = float(
             homework.get("total_point") or homework.get("total_score") or 0.0
         )
@@ -1226,18 +1378,99 @@ class AutoCompleteEngine:
             shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, exist_ok=True)
 
+        pkg_total = len(contents)
+        cumulative_bytes = 0
+        base_pct = 8.0 if (homework.get("template") or {}).get("url") else 3.0
+        span_pct = 88.0 - base_pct
+
         for index, content in enumerate(contents):
-            self.check_cancel(f"下载第 {index + 1}/{len(contents)} 个资源包前")
+            self.check_cancel(f"下载第 {index + 1}/{pkg_total} 个资源包前")
             url = content.get("url") or ""
             if not url:
                 continue
             full_url = client.resolve_cdn_url(base_url, url)
+
+            pkg_base = base_pct + (span_pct * index / max(1, pkg_total))
+            pkg_span = span_pct / max(1, pkg_total)
+            dl_span = pkg_span * 0.85
+
+            last_emit = 0.0
+            last_bytes = 0
+            last_time = time.monotonic()
+            speed_bps = 0
+
+            def on_pkg_dl(
+                done_b: int,
+                total_b: int,
+                idx: int = index,
+                p_base: float = pkg_base,
+                d_span: float = dl_span,
+                cum_b: int = cumulative_bytes,
+            ) -> None:
+                nonlocal last_emit, last_bytes, last_time, speed_bps
+                if not on_progress:
+                    return
+                now = time.monotonic()
+                dt = now - last_time
+                if dt >= 0.25:
+                    inst = (done_b - last_bytes) / dt
+                    speed_bps = int(inst if speed_bps == 0 else speed_bps * 0.6 + inst * 0.4)
+                    last_bytes = done_b
+                    last_time = now
+                if now - last_emit < 0.08 and (total_b <= 0 or done_b < total_b):
+                    return
+                last_emit = now
+                frac = (
+                    min(1.0, done_b / total_b)
+                    if total_b > 0
+                    else min(0.9, 1.0 - 1.0 / (1.0 + done_b / 524288.0))
+                )
+                pct = int(p_base + d_span * frac)
+                size_text = (
+                    f"{self._fmt_bytes(done_b)} / {self._fmt_bytes(total_b)}"
+                    if total_b > 0
+                    else self._fmt_bytes(done_b)
+                )
+                emit(
+                    {
+                        "phase": "downloading",
+                        "progress": pct,
+                        "pkg_index": idx + 1,
+                        "pkg_total": pkg_total,
+                        "bytes_done": done_b,
+                        "bytes_total": total_b,
+                        "total_bytes_done": cum_b + done_b,
+                        "speed_bps": speed_bps,
+                        "label": f"正在下载资源包 {idx + 1}/{pkg_total} ({size_text})",
+                    }
+                )
+
             try:
-                data = client.download(full_url, cancel=self.cancel)
+                data = client.download(
+                    full_url,
+                    cancel=self.cancel,
+                    on_progress=on_pkg_dl if on_progress else None,
+                )
             except Ets100Error as exc:
                 if self.stopped():
                     raise TaskCancelled("任务已终止（下载资源包）") from exc
                 raise AutoCompleteError(f"下载作业资源失败：{exc}") from exc
+
+            cumulative_bytes += len(data)
+            emit(
+                {
+                    "phase": "extracting",
+                    "progress": int(pkg_base + dl_span),
+                    "pkg_index": index + 1,
+                    "pkg_total": pkg_total,
+                    "bytes_done": len(data),
+                    "bytes_total": len(data),
+                    "total_bytes_done": cumulative_bytes,
+                    "speed_bps": 0,
+                    "label": f"正在解密解压资源包 {index + 1}/{pkg_total}…",
+                }
+            )
+
             # 云端每份资源包解压后是「平铺的一个大题包」：content.json + info.json +
             # material/。同名文件会互相覆盖，所以每份必须落在自己的子目录里。
             # 解析器正是把「根目录下的每个子目录」当成一份资源包，并据此判定地区
@@ -1254,8 +1487,36 @@ class AutoCompleteEngine:
                 os.replace(true_root, target)
                 shutil.rmtree(staging, ignore_errors=True)
 
+            emit(
+                {
+                    "phase": "extracting",
+                    "progress": int(pkg_base + pkg_span),
+                    "pkg_index": index + 1,
+                    "pkg_total": pkg_total,
+                    "bytes_done": len(data),
+                    "bytes_total": len(data),
+                    "total_bytes_done": cumulative_bytes,
+                    "speed_bps": 0,
+                    "label": f"资源包 {index + 1}/{pkg_total} 已就绪",
+                }
+            )
+
         if not os.listdir(dest):
             raise AutoCompleteError("下载到的资源包里没有任何文件")
+
+        emit(
+            {
+                "phase": "parsing",
+                "progress": 90,
+                "pkg_index": pkg_total,
+                "pkg_total": pkg_total,
+                "bytes_done": 0,
+                "bytes_total": 0,
+                "total_bytes_done": cumulative_bytes,
+                "speed_bps": 0,
+                "label": f"正在解析 {pkg_total} 份资源包题目…",
+            }
+        )
 
         # 记录每个包的题型与 entity_id：解析完之后用它判断哪些包没有产出题目。
         self._packages = []
@@ -1311,6 +1572,19 @@ class AutoCompleteEngine:
             except Exception:
                 pass
 
+        emit(
+            {
+                "phase": "parsing",
+                "progress": 95,
+                "pkg_index": pkg_total,
+                "pkg_total": pkg_total,
+                "bytes_done": 0,
+                "bytes_total": 0,
+                "total_bytes_done": cumulative_bytes,
+                "speed_bps": 0,
+                "label": f"已解析 {len(result.questions)} 题，正在与官方模板对账…",
+            }
+        )
         self.diagnostics = self.build_diagnostics(homework, result, result.questions)
         return result
 
