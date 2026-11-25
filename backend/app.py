@@ -14,12 +14,17 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import OrderedDict
 from datetime import datetime
+import functools
+import hashlib
 import hmac
 import inspect
+import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import traceback
@@ -53,6 +58,354 @@ TASK_HISTORY = 50
 _lock = threading.Lock()
 _sessions_lock = threading.RLock()
 
+# 全局任务闸门：同时最多 TASK_CONCURRENCY_LIMIT 个任务真正运行，其余按到达顺序排队。
+# 每个任务在下载阶段都要占住一整份资源包的内存，限量运行是防止多个会话在同一进程里
+# 把这台 1.6 GB 的机器打进 swap 抖动的主要手段。默认 3，可用环境变量调整。
+TASK_CONCURRENCY_LIMIT = max(1, int(os.environ.get("ETSCAPER_MAX_CONCURRENT_TASKS") or 3))
+
+
+class _TaskSlots:
+    """带排队播报的计数信号量：最多 limit 个任务同时运行。"""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = max(1, int(limit))
+        self._cond = threading.Condition()
+        self._running = 0
+        self._waiting = 0
+
+    def acquire(self, cancel=None, on_wait=None) -> bool:
+        with self._cond:
+            self._waiting += 1
+            try:
+                while self._running >= self._limit:
+                    if cancel is not None and cancel.is_set():
+                        return False
+                    if on_wait is not None:
+                        on_wait(self._waiting, self._running, self._limit)
+                    self._cond.wait(0.5)
+            finally:
+                self._waiting -= 1
+            self._running += 1
+            return True
+
+    def release(self) -> None:
+        with self._cond:
+            if self._running > 0:
+                self._running -= 1
+            self._cond.notify_all()
+
+    def snapshot(self) -> dict:
+        with self._cond:
+            return {"limit": self._limit, "running": self._running, "waiting": self._waiting}
+
+
+_task_slots = _TaskSlots(TASK_CONCURRENCY_LIMIT)
+
+# 解析结果缓存：按内容指纹存 blob，按 homework_id 建索引。
+# 同一份卷子只存一份，班里任何一台机器/任何一个学生都能命中。
+PARSED_CACHE_DIR = os.environ.get("ETSCAPER_PARSED_DIR") or "/var/cache/etscaper/parsed"
+
+_cache_warn_lock = threading.Lock()
+_cache_warn_count = 0
+
+
+def _warn_cache(message: str) -> None:
+    """缓存层异常写进 stderr（uvicorn 收进 etscaper-app-error.log），带节流。"""
+    global _cache_warn_count
+    with _cache_warn_lock:
+        _cache_warn_count += 1
+        count = _cache_warn_count
+    if count in (1, 2, 5) or count % 100 == 0:
+        print("[parsed-cache] %s（累计 %d 次）" % (message, count),
+              file=sys.stderr, flush=True)
+
+
+def _content_fingerprint(homework: dict) -> str:
+    """资源包 URL 的指纹。
+
+    CDN 上的资源包文件名就是 32 位 MD5（内容寻址），同一份卷子必然相同，
+    所以指纹可以跨班级复用；老师重新发布同一 homework_id 时指纹会变，
+    旧的 id->指纹 映射因此自动失效。
+
+    拿不到任何资源包 URL 时按作业 id 退化，否则所有空内容的作业会算出同一个
+    指纹，互相把对方的解析结果当成自己的。
+    """
+    urls = sorted(str(c.get("url") or "") for c in (homework.get("contents") or []))
+    parts = [u for u in urls if u]
+    template = str((homework.get("template") or {}).get("url") or "")
+    if template:
+        parts.append(template)
+    if not parts:
+        seed = "id:%s" % (homework.get("id") or "")
+        return "id:" + hashlib.sha1(seed.encode("utf-8")).hexdigest()
+    parts.append(str(homework.get("engine_area") or ""))
+    return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+class _ParsedStore:
+    """解析结果缓存。
+
+    三种命中路径：
+    - 同班同学：homework_id 与指纹都对上，一次间接命中
+    - 别班用过同一份卷子：指纹直接命中，顺手补上本班映射
+    - 老师重发了同一 homework_id：指纹变了，旧映射不再匹配，自动重解析
+    """
+
+    def __init__(
+        self, root: str, max_memory_items: int = 24, max_disk_items: int = 2000
+    ) -> None:
+        self._root = root
+        self._blob_dir = os.path.join(root, "blobs")
+        self._index_path = os.path.join(root, "index.json")
+        self._lock = threading.Lock()
+        self._mem: OrderedDict[str, dict] = OrderedDict()
+        self._index: dict[str, dict] = {}
+        self._inflight: dict[str, threading.Event] = {}
+        self._max_items = max(1, int(max_memory_items))
+        self._max_disk_items = max(50, int(max_disk_items))
+        # 索引快照：/api/tasks 每秒都要问「哪些卷已解析」，不能每次都复制整张表。
+        self._known: frozenset | None = None
+
+    # ---- 基础设施 ----
+    def _ensure_dirs(self) -> None:
+        try:
+            os.makedirs(self._blob_dir, exist_ok=True)
+        except OSError:
+            pass
+
+    def _blob_path(self, fingerprint: str) -> str:
+        return os.path.join(self._blob_dir, "%s.json" % fingerprint)
+
+    def load(self) -> None:
+        self._ensure_dirs()
+        try:
+            with open(self._index_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        with self._lock:
+            self._index = {
+                str(k): v for k, v in data.items() if isinstance(v, dict)
+            }
+
+    def _save_index_locked(self) -> None:
+        self._known = None
+        self._ensure_dirs()
+        tmp = self._index_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self._index, fh, ensure_ascii=False)
+            os.replace(tmp, self._index_path)
+        except OSError:
+            pass
+
+    def _load_blob(self, fingerprint: str):
+        if not fingerprint:
+            return None
+        with self._lock:
+            hit = self._mem.get(fingerprint)
+            if hit is not None:
+                self._mem.move_to_end(fingerprint)
+                return hit
+        try:
+            with open(self._blob_path(fingerprint), "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        with self._lock:
+            self._mem[fingerprint] = payload
+            self._mem.move_to_end(fingerprint)
+            while len(self._mem) > self._max_items:
+                self._mem.popitem(last=False)
+        return payload
+
+    # ---- 查询 ----
+    def has(self, homework: dict) -> bool:
+        hid = str(homework.get("id") or "")
+        fp = _content_fingerprint(homework)
+        with self._lock:
+            entry = self._index.get(hid) if hid else None
+            if entry is not None and entry.get("fingerprint") == fp:
+                return True
+            if fp in self._mem:
+                return True
+        return os.path.exists(self._blob_path(fp))
+
+    def get(self, homework: dict):
+        hid = str(homework.get("id") or "")
+        fp = _content_fingerprint(homework)
+        with self._lock:
+            entry = self._index.get(hid) if hid else None
+            mapped = entry.get("fingerprint") if entry else None
+        if mapped == fp:
+            payload = self._load_blob(fp)
+            if payload is not None:
+                return payload
+        payload = self._load_blob(fp)
+        if payload is None:
+            return None
+        if hid:
+            with self._lock:
+                self._index[hid] = {
+                    "fingerprint": fp,
+                    "name": str(homework.get("name") or ""),
+                    "saved_at": time.time(),
+                }
+                self._save_index_locked()
+        return payload
+
+    def get_by_id(self, homework_id: str):
+        with self._lock:
+            entry = self._index.get(str(homework_id))
+        if not entry:
+            return None
+        return self._load_blob(str(entry.get("fingerprint") or ""))
+
+    def known_ids(self) -> frozenset:
+        """索引快照。索引变更时失效重建，轮询接口直接复用同一个不可变集合。"""
+        with self._lock:
+            if self._known is None:
+                self._known = frozenset(self._index.keys())
+            return self._known
+
+    def stats(self) -> dict:
+        with self._lock:
+            return {"indexed": len(self._index), "memory_items": len(self._mem),
+                    "inflight": len(self._inflight), "root": self._root}
+
+    # ---- 写入 ----
+    def _evict_locked(self) -> None:
+        """索引超上限时按 saved_at 淘汰最旧的一批，连同没人再引用的 blob 一起删。"""
+        overflow = len(self._index) - self._max_disk_items
+        if overflow <= 0:
+            return
+        victims = sorted(
+            self._index.items(),
+            key=lambda kv: float((kv[1] or {}).get("saved_at") or 0),
+        )[:overflow]
+        for hid, entry in victims:
+            fp = str((entry or {}).get("fingerprint") or "")
+            self._index.pop(hid, None)
+            if not fp:
+                continue
+            still_used = any(
+                isinstance(other, dict) and str(other.get("fingerprint") or "") == fp
+                for other in self._index.values()
+            )
+            if still_used:
+                continue
+            self._mem.pop(fp, None)
+            try:
+                os.remove(self._blob_path(fp))
+            except OSError:
+                pass
+
+    def put(self, homework: dict, payload: dict) -> str:
+        hid = str(homework.get("id") or "")
+        fp = _content_fingerprint(homework)
+        self._ensure_dirs()
+        tmp = self._blob_path(fp) + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False)
+            os.replace(tmp, self._blob_path(fp))
+        except (OSError, ValueError, TypeError) as exc:
+            _warn_cache("解析结果落盘失败：%s" % exc)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        with self._lock:
+            self._mem[fp] = payload
+            self._mem.move_to_end(fp)
+            while len(self._mem) > self._max_items:
+                self._mem.popitem(last=False)
+            if hid:
+                self._index[hid] = {
+                    "fingerprint": fp,
+                    "name": str(homework.get("name") or ""),
+                    "saved_at": time.time(),
+                }
+                self._evict_locked()
+                self._save_index_locked()
+        return fp
+
+    # ---- 单飞：同一份内容只允许一个任务真正下载解析 ----
+    def begin(self, homework: dict):
+        fp = _content_fingerprint(homework)
+        with self._lock:
+            existing = self._inflight.get(fp)
+            if existing is not None:
+                return None, existing
+            token = threading.Event()
+            self._inflight[fp] = token
+            return token, None
+
+    def release(self, token) -> None:
+        if token is None:
+            return
+        with self._lock:
+            for key, value in list(self._inflight.items()):
+                if value is token:
+                    del self._inflight[key]
+                    break
+        token.set()
+
+
+_parsed_store = _ParsedStore(PARSED_CACHE_DIR)
+_parsed_store.load()
+
+
+def _remember_parsed(sess: "UserSession", homework: dict) -> None:
+    hid = str(homework.get("id") or "")
+    if hid:
+        sess.parsed_cache[hid] = _content_fingerprint(homework)
+
+
+def _visible_parsed_ids(sess: "UserSession") -> list:
+    """该会话可见的、已经解析好的作业 id（含别班学生跑出来的结果）。"""
+    known = _parsed_store.known_ids()
+    ids = {hid for hid in sess.homework_cache if hid in known}
+    ids.update(sess.parsed_cache.keys())
+    return list(ids)
+
+
+
+def _queue_reporter(task_id: str):
+    def on_wait(waiting: int, running: int, limit: int) -> None:
+        _update_task(
+            task_id,
+            label=f"排队中…（已有 {running}/{limit} 个任务在运行，前面还有 {waiting} 个）",
+        )
+
+    return on_wait
+
+
+def _limit_concurrency(func):
+    """任务线程入口：拿到并发名额才执行，超出的按到达顺序排队。"""
+
+    @functools.wraps(func)
+    def wrapper(task_id: str, *args, **kwargs):
+        cancel = None
+        try:
+            bound = inspect.signature(func).bind_partial(task_id, *args, **kwargs)
+            cancel = bound.arguments.get("cancel")
+        except TypeError:
+            cancel = None
+        if not _task_slots.acquire(cancel, _queue_reporter(task_id)):
+            _finish(task_id, "stopped", label="排队时已取消")
+            return None
+        try:
+            return func(task_id, *args, **kwargs)
+        finally:
+            _task_slots.release()
+
+    return wrapper
+
 
 @dataclass
 class UserSession:
@@ -62,7 +415,7 @@ class UserSession:
     homework_cache: dict[str, dict] = field(default_factory=dict)
     homework_lists: dict[str, list[dict]] = field(default_factory=dict)
     homework_synced_at: dict[str, float] = field(default_factory=dict)
-    parsed_cache: dict[str, dict] = field(default_factory=dict)
+    parsed_cache: dict[str, str] = field(default_factory=dict)  # homework_id -> 内容指纹
     last_auto_cache: dict[str, dict] = field(default_factory=dict)
 
 
@@ -427,6 +780,23 @@ def _parse_one_homework(
     on_progress: Callable[[dict], None] | None = None,
     expected_ecard_id: str | None = None,
 ) -> dict:
+    cached = _parsed_store.get(homework)
+    if cached is not None:
+        _remember_parsed(sess, homework)
+        return cached
+
+    token, waiter = _parsed_store.begin(homework)
+    if waiter is not None:
+        # 同班（或别班同一份卷子）已经有人在解析：等它出结果，别重复下载。
+        while not waiter.wait(0.5):
+            if cancel.is_set():
+                raise engine.TaskCancelled("任务已终止（等待同一份试卷的解析）")
+        cached = _parsed_store.get(homework)
+        if cached is not None:
+            _remember_parsed(sess, homework)
+            return cached
+        token = None
+
     eng = engine.AutoCompleteEngine(sess.state, sess.state_path, cancel=cancel)
     try:
         if on_progress:
@@ -466,12 +836,15 @@ def _parse_one_homework(
             expected_ecard_id is None
             or sess.state.selected_ecard_id == expected_ecard_id
         ):
-            sess.parsed_cache[homework["id"]] = payload
+            _parsed_store.put(homework, payload)
+            _remember_parsed(sess, homework)
         return payload
     finally:
+        _parsed_store.release(token)
         shutil.rmtree(eng.work_dir, ignore_errors=True)
 
 
+@_limit_concurrency
 def _run_parse(
     task_id: str, sess: UserSession, homework: dict, cancel: threading.Event
 ) -> None:
@@ -538,7 +911,6 @@ def _recompute_prefetch_summary_locked(task: dict, total: int) -> None:
     overall_pct = int(round(sum_pct / max(1, len(lanes))))
     if done_count < total:
         overall_pct = min(99, overall_pct)
-    active_count = sum(1 for lane in lanes if lane.get("state") == "running")
     total_speed = sum(
         int(lane.get("speed_bps") or 0)
         for lane in lanes
@@ -552,11 +924,10 @@ def _recompute_prefetch_summary_locked(task: dict, total: int) -> None:
     task["progress"] = overall_pct
     task["current"] = done_count
     task["speed_bps"] = total_speed
-    task["label"] = (
-        f"正在并发解析 {active_count or len(lanes)} 条线路（已完成 {done_count}/{total}）{speed_suffix}"
-    )
+    task["label"] = f"正在预解析试卷（已完成 {done_count}/{total}）{speed_suffix}"
 
 
+@_limit_concurrency
 def _run_prefetch(
     task_id: str,
     sess: UserSession,
@@ -596,7 +967,8 @@ def _run_prefetch(
         return on_lane_progress
 
     try:
-        workers = max(1, min(5, total))
+        # 预解析一次只跑一张，串行执行即可，避免同进程里多路下载抢内存。
+        workers = 1
         with ThreadPoolExecutor(max_workers=workers) as pool:
             future_map = {
                 pool.submit(
@@ -661,14 +1033,14 @@ def _run_prefetch(
                 "stopped",
                 completed_ids=completed_ids,
                 failed_ids=failed_ids,
-                label=f"已终止并发检索（已完成 {len(completed_ids)}/{total}）",
+                label=f"已终止预解析（已完成 {len(completed_ids)}/{total}）",
                 result=summary,
             )
         elif completed_ids or not failed_ids:
             label = (
-                f"已并发检索 {len(completed_ids)}/{total} 张最新试卷"
+                "最新试卷已预解析完成"
                 if not failed_ids
-                else f"已并发检索 {len(completed_ids)}/{total} 张试卷（{len(failed_ids)} 张失败）"
+                else f"预解析失败（{len(failed_ids)} 张）"
             )
             _finish(
                 task_id,
@@ -714,6 +1086,7 @@ def _update_cached_homework_score(sess: UserSession, homework_id: str, result: d
                 item["point"] = numeric_point
 
 
+@_limit_concurrency
 def _run_auto(
     task_id: str,
     sess: UserSession,
@@ -792,7 +1165,7 @@ def api_state(request: Request = None, response: Response = None) -> dict:
         "device_code": sess.state.device_code,
         "cached_homeworks": sess.homework_lists,
         "synced_at": sess.homework_synced_at,
-        "parsed_ids": list(sess.parsed_cache.keys()),
+        "parsed_ids": _visible_parsed_ids(sess),
         "auto_ids": list(sess.last_auto_cache.keys()),
         "active_task": active_summary,
     }
@@ -1046,7 +1419,7 @@ def _parse_homework_id(homework: dict) -> int:
     return int(raw) if raw.isdigit() else 0
 
 
-def _select_recent_homeworks(homeworks: list[dict], limit: int = 5) -> list[dict]:
+def _select_recent_homeworks(homeworks: list[dict], limit: int | None = 5) -> list[dict]:
     by_id: dict[str, dict] = {}
     for hw in homeworks:
         hw_id = str(hw.get("id") or "")
@@ -1057,6 +1430,8 @@ def _select_recent_homeworks(homeworks: list[dict], limit: int = 5) -> list[dict
         key=lambda hw: (_parse_homework_timestamp(hw), _parse_homework_id(hw)),
         reverse=True,
     )
+    if limit is None:
+        return ordered
     return ordered[: max(0, limit)]
 
 
@@ -1077,7 +1452,7 @@ def api_sync(
     request: Request = None,
     response: Response = None,
 ) -> Any:
-    """同步当前与历史全部作业，并在后台并发预解析时间最新的近 N 张试卷。"""
+    """同步当前与历史全部作业，并在后台预解析时间最新的一张未提交成绩试卷。"""
     sess = _resolve_session(request, response)
     if not (sess.state.token and sess.state.parent_account_id):
         raise HTTPException(401, "请先登录")
@@ -1122,14 +1497,24 @@ def api_sync(
         sess.homework_lists[status_code] = result["homeworks"]
         sess.homework_synced_at[status_code] = now
 
-    recent = _select_recent_homeworks(
+    ordered = _select_recent_homeworks(
         list(res_current["homeworks"]) + list(res_history["homeworks"]),
-        limit=limit,
+        limit=None,
     )
-    already_parsed_ids = [
-        hw["id"] for hw in recent if hw["id"] in sess.parsed_cache
-    ]
-    targets = [hw for hw in recent if hw["id"] not in sess.parsed_cache]
+    already_parsed_ids = [hw["id"] for hw in ordered if _parsed_store.has(hw)]
+    # 预解析只跑一张：时间最新的一张「还没提交过成绩」的试卷。
+    # 它要是已经在解析缓存里，结果本来就现成，不必再下载解析一遍。
+    unsubmitted = [hw for hw in ordered if hw["id"] not in sess.last_auto_cache]
+    latest_unsubmitted = unsubmitted[0] if unsubmitted else None
+    targets = (
+        [latest_unsubmitted]
+        if (
+            limit > 0
+            and latest_unsubmitted is not None
+            and not _parsed_store.has(latest_unsubmitted)
+        )
+        else []
+    )
 
     prefetch_task_id: str | None = None
     if targets:
@@ -1150,7 +1535,7 @@ def api_sync(
                 "current": 0,
                 "total": len(targets),
                 "homework_id": "",
-                "homework_name": f"近 {len(recent)} 张试卷",
+                "homework_name": targets[0].get("name") or "最新试卷",
                 "target_ids": [hw["id"] for hw in targets],
                 "completed_ids": [],
                 "failed_ids": [],
@@ -1179,10 +1564,10 @@ def api_sync(
             auth.STATUS_CURRENT: sess.homework_synced_at[auth.STATUS_CURRENT],
             auth.STATUS_HISTORY: sess.homework_synced_at[auth.STATUS_HISTORY],
         },
-        "recent_ids": [hw["id"] for hw in recent],
+        "recent_ids": [hw["id"] for hw in targets],
         "already_parsed_ids": already_parsed_ids,
         "prefetch_task_id": prefetch_task_id,
-        "parsed_ids": list(sess.parsed_cache.keys()),
+        "parsed_ids": _visible_parsed_ids(sess),
     }
 
 
@@ -1202,7 +1587,7 @@ def api_homework_cache(
         ]
     return {
         "homework_id": homework_id,
-        "parsed": sess.parsed_cache.get(homework_id),
+        "parsed": _parsed_store.get_by_id(homework_id),
         "auto_result": sess.last_auto_cache.get(homework_id),
         "tasks": hw_tasks,
     }
@@ -1344,7 +1729,7 @@ def api_tasks(request: Request = None, response: Response = None) -> dict:
         return {
             "tasks": [_task_summary(item) for item in items],
             "running": running,
-            "parsed_ids": list(sess.parsed_cache.keys()),
+            "parsed_ids": _visible_parsed_ids(sess),
         }
 
 

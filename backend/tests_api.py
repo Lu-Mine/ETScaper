@@ -6,9 +6,18 @@ python -m ets100.tests_api
 from __future__ import annotations
 
 import io
+import os
+import shutil
+import tempfile
 import threading
 import time
 import zipfile
+
+# 解析结果现在是进程级的全局缓存：测试必须用自己的目录，
+# 否则会污染生产索引，用例之间也会互相影响。
+os.environ.setdefault(
+    "ETSCAPER_PARSED_DIR", tempfile.mkdtemp(prefix="etscaper-test-parsed-")
+)
 
 from fastapi.testclient import TestClient
 
@@ -18,6 +27,16 @@ from ets100 import engine
 
 def _client() -> TestClient:
     return TestClient(app_module.app)
+
+
+def _reset_parsed_store() -> None:
+    """清空全局解析缓存（内存索引 + 磁盘 blob），让每个用例从干净状态开始。"""
+    store = app_module._parsed_store
+    with store._lock:
+        store._index.clear()
+        store._mem.clear()
+        store._known = None
+    shutil.rmtree(store._root, ignore_errors=True)
 
 
 def test_index_and_state():
@@ -303,7 +322,12 @@ def test_homework_cache_and_anti_kick_relogin():
     )
     sess.homework_lists["1"] = [{"id": "hw-c1", "name": "缓存作业"}]
     sess.homework_synced_at["1"] = 123456.0
-    sess.parsed_cache["hw-c1"] = {"total_score": 30, "question_count": 2, "questions": []}
+    # 解析结果存在全局内容缓存里，session 只记录「我见过这张卷」的指纹
+    cached_hw = {"id": "hw-c1", "name": "缓存作业", "contents": [{"url": "hw-c1.zip"}]}
+    app_module._parsed_store.put(
+        cached_hw, {"total_score": 30, "question_count": 2, "questions": []}
+    )
+    app_module._remember_parsed(sess, cached_hw)
     sess.last_auto_cache["hw-c1"] = {"score": 28.5, "max_score": 30, "score_rate": 0.95}
 
     try:
@@ -346,7 +370,7 @@ def test_homework_cache_and_anti_kick_relogin():
             os.remove(sess.state_path)
 
 
-def test_sync_concurrent_recent_five():
+def test_sync_prefetch_latest_unparsed():
     import os
     from types import SimpleNamespace
     from unittest import mock
@@ -377,14 +401,11 @@ def test_sync_concurrent_recent_five():
         {"id": "203", "name": "历史3", "end_time": "2026-11-15 12:00", "engine_area": "shanghai", "total_point": 35.0, "contents": []},
         {"id": "204", "name": "历史4-更早", "end_time": "2026-11-10 12:00", "engine_area": "shanghai", "total_point": 35.0, "contents": []},
     ]
-    # 前 5 应当是: 201(11-19), 101(11-18), 202(11-17), 102(11-16), 203(11-15)
-    expected_top5 = ["201", "101", "202", "102", "203"]
-    # 预置 101 已缓存，剩下 4 份应被并发解析
-    sess.parsed_cache["101"] = {"region": "shanghai", "total_score": 35.0, "question_count": 1, "questions": []}
+    # 时间倒序第一张是 201(11-19)；把 201 标记为已提交成绩，目标应落到 101
+    sess.last_auto_cache["201"] = {"score": 35.0, "total": 1}
 
     parsed_calls: list[str] = []
     call_lock = threading.Lock()
-    barrier = threading.Barrier(4, timeout=3)
 
     def fake_get_homework_list(token, parent_id, status=auth.STATUS_CURRENT):
         return {
@@ -395,8 +416,6 @@ def test_sync_concurrent_recent_five():
     def fake_download_paper(self, homework):
         with call_lock:
             parsed_calls.append(homework["id"])
-        # 4 个目标必须真正并发进入 download_paper
-        barrier.wait()
         self.diagnostics = {"summary": "题量与官方模板一致", "engine_area": "shanghai", "sections": [], "unparsed_packages": []}
         return SimpleNamespace(region="shanghai", total_score=35.0, questions=[])
 
@@ -417,8 +436,8 @@ def test_sync_concurrent_recent_five():
             r_sync = c.post("/api/sync", json={"allow_relogin": False, "prefetch_recent": 5}, headers={"X-Session-Id": sid})
             assert r_sync.status_code == 200, r_sync.text
             body = r_sync.json()
-            assert body["recent_ids"] == expected_top5, body
-            assert body["already_parsed_ids"] == ["101"]
+            assert body["recent_ids"] == ["101"], body
+            assert body["already_parsed_ids"] == []
             assert body["prefetch_task_id"]
 
             # 等待后台并发任务结束
@@ -427,16 +446,16 @@ def test_sync_concurrent_recent_five():
                 tasks_res = c.get("/api/tasks", headers={"X-Session-Id": sid}).json()
                 t = next((item for item in tasks_res["tasks"] if item["id"] == body["prefetch_task_id"]), None)
                 if t and t["state"] == "done":
-                    assert set(t["completed_ids"]) == {"201", "202", "102", "203"}
-                    assert set(tasks_res["parsed_ids"]) >= set(expected_top5)
+                    assert set(t["completed_ids"]) == {"101"}
+                    assert "101" in tasks_res["parsed_ids"]
                     break
                 time.sleep(0.05)
             else:
                 raise AssertionError("并发检索任务未在超时时间内完成")
 
-            assert set(parsed_calls) == {"201", "202", "102", "203"}
+            assert set(parsed_calls) == {"101"}
             assert "103" not in sess.parsed_cache and "204" not in sess.parsed_cache
-        print("test_sync_concurrent_recent_five OK")
+        print("test_sync_prefetch_latest_unparsed OK")
     finally:
         app_module._sessions.pop(sid, None)
         if os.path.exists(sess.state_path):
@@ -481,7 +500,7 @@ def test_honest_progress_parse_and_lanes():
     assert dl_events[0] == (0, 49152)
     assert dl_events[-1] == (49152, 49152)
 
-    # 2) 验证单卷解析 detail 与 5 条线路 lanes
+    # 2) 验证单卷解析 detail 与 lanes（预解析现在只跑最新一张）
     c = _client()
     sid = "sess_progress_test_01"
     sess = app_module._get_or_create_session(sid)
@@ -506,8 +525,10 @@ def test_honest_progress_parse_and_lanes():
         }
 
     gate = threading.Event()
+    paper_calls: list[str] = []
 
     def fake_download_paper(self, homework, on_progress=None):
+        paper_calls.append(str(homework.get("id")))
         if on_progress:
             on_progress(
                 {
@@ -535,18 +556,18 @@ def test_honest_progress_parse_and_lanes():
             prefetch_id = r_sync.json()["prefetch_task_id"]
             assert prefetch_id
 
-            # 等到所有 5 条线路都进入 downloading(42%)
+            # 预解析只跑最新一张未提交的卷，因此只有 1 条线路
             deadline = time.time() + 2
             seen_lanes = None
             while time.time() < deadline:
                 t = c.get(f"/api/task?task_id={prefetch_id}", headers={"X-Session-Id": sid}).json()
                 lanes = t.get("lanes") or []
-                if len(lanes) == 5 and all(l.get("progress") == 42 for l in lanes):
+                if len(lanes) == 1 and all(l.get("progress") == 42 for l in lanes):
                     seen_lanes = lanes
                     assert t["progress"] == 42, t
                     break
                 time.sleep(0.02)
-            assert seen_lanes is not None, "未观测到 5 条并发线路的中间进度"
+            assert seen_lanes is not None, "未观测到单张试卷的中间进度"
             gate.set()
 
             deadline = time.time() + 3
@@ -560,9 +581,25 @@ def test_honest_progress_parse_and_lanes():
             else:
                 raise AssertionError("prefetch 未完成")
 
-            # 单卷解析 detail 验证
+            assert paper_calls == ["500"], paper_calls
+
+            # 「500」在预解析阶段已写进全局解析缓存：再点解析应直接命中，不再下载
+            r_hit = c.post("/api/parse", json={"homework_id": "500"}, headers={"X-Session-Id": sid})
+            assert r_hit.status_code == 200
+            hit_id = r_hit.json()["task_id"]
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                t = c.get(f"/api/task?task_id={hit_id}", headers={"X-Session-Id": sid}).json()
+                if t["state"] == "done":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("命中缓存的解析任务未完成")
+            assert paper_calls == ["500"], "命中缓存时不应再次下载：%s" % paper_calls
+
+            # 单卷解析 detail 验证（换一张没解析过的卷）
             gate.clear()
-            r_parse = c.post("/api/parse", json={"homework_id": "500"}, headers={"X-Session-Id": sid})
+            r_parse = c.post("/api/parse", json={"homework_id": "501"}, headers={"X-Session-Id": sid})
             assert r_parse.status_code == 200
             parse_id = r_parse.json()["task_id"]
 
@@ -867,18 +904,24 @@ def test_sync_dialog_options_and_sync_only():
 
 
 def main():
-    test_index_and_state()
-    test_multi_tasks_and_stop()
-    test_export_endpoint()
-    test_export_rejects_running()
-    test_prefetch_tts()
-    test_session_isolation_and_single_task_mutex()
-    test_homework_cache_and_anti_kick_relogin()
-    test_sync_concurrent_recent_five()
-    test_honest_progress_parse_and_lanes()
-    test_site_password_and_no_persistence()
-    test_custom_auto_duration_and_section_scores()
-    test_sync_dialog_options_and_sync_only()
+    cases = [
+        test_index_and_state,
+        test_multi_tasks_and_stop,
+        test_export_endpoint,
+        test_export_rejects_running,
+        test_prefetch_tts,
+        test_session_isolation_and_single_task_mutex,
+        test_homework_cache_and_anti_kick_relogin,
+        test_sync_prefetch_latest_unparsed,
+        test_honest_progress_parse_and_lanes,
+        test_site_password_and_no_persistence,
+        test_custom_auto_duration_and_section_scores,
+        test_sync_dialog_options_and_sync_only,
+    ]
+    for case in cases:
+        # 全局解析缓存跨用例存活，必须先清干净，否则「已解析/待解析」的判断会串
+        _reset_parsed_store()
+        case()
     print("接口层自测通过")
 
 
