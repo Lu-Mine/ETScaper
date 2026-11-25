@@ -3806,14 +3806,14 @@ $('btnLogout').addEventListener('click', async () => {
 // ---------------- 作业同步（显式防顶号确认） ----------------
 
 async function requestSyncHomeworks(status = appState.currentStatus) {
-  let prefetchCount = appState.skipSyncPrefetchCount ?? 5;
+  let prefetchCount = appState.skipSyncPrefetchCount ?? 1;
   if (!appState.skipSyncConfirm) {
     const res = await openConfirmDialog({
       title: '同步云端作业列表？',
-      desc: '将同时拉取「待完成」与「已完成」作业列表。点击「仅同步」将只刷新作业列表；点击「立即检索」将同步列表并在后台并发解析时间最新的近 5 张试卷（纯只读解析，不写入作答记录）。',
+      desc: '将同时拉取「待完成」与「已完成」作业列表。点击「仅同步」将只刷新作业列表；点击「立即检索」将同步列表并在后台预解析时间最新的一张未解析试卷（纯只读解析，不写入作答记录）。',
       summaryRows: [
         ['同步范围', '待完成与已完成全部作业'],
-        ['预解析检索', '仅同步（不检索）/ 立即检索（并发解析近 5 张）'],
+        ['预解析检索', '仅同步（不检索）/ 立即检索（预解析最新一张未解析的）'],
         ['云端写入', '否（只读操作，不修改成绩）'],
       ],
       confirmText: '立即检索',
@@ -3821,7 +3821,7 @@ async function requestSyncHomeworks(status = appState.currentStatus) {
       rememberLabel: '本次浏览器会话内同步不再重复确认（遇顶号仍会弹窗）',
     });
     if (!res.confirmed) return;
-    prefetchCount = res.action === 'secondary' ? 0 : 5;
+    prefetchCount = res.action === 'secondary' ? 0 : 1;
     if (res.remember) {
       appState.skipSyncConfirm = true;
       appState.skipSyncPrefetchCount = prefetchCount;
@@ -3830,7 +3830,7 @@ async function requestSyncHomeworks(status = appState.currentStatus) {
   await executeSyncHomeworks(status, false, prefetchCount);
 }
 
-async function executeSyncHomeworks(status, allowRelogin, prefetchRecent = 5) {
+async function executeSyncHomeworks(status, allowRelogin, prefetchRecent = 1) {
   const syncBtn = $('btnHeaderSync');
   appState.syncing = true;
   syncBtn.disabled = true;
@@ -3855,15 +3855,14 @@ async function executeSyncHomeworks(status, allowRelogin, prefetchRecent = 5) {
     renderSidebar();
     const curCount = appState.homeworksByStatus['1'].length;
     const hisCount = appState.homeworksByStatus['2'].length;
-    const recentCount = (data.recent_ids || []).length;
     if (data.prefetch_task_id) {
-      showToast(`已同步当前 ${curCount} / 历史 ${hisCount} 份作业，正并发检索近 ${recentCount} 张试卷`, 'ok');
+      showToast(`已同步当前 ${curCount} / 历史 ${hisCount} 份作业，正在预解析最新一张未解析试卷`, 'ok');
       await pollTasksOnce();
       schedulePoll();
-    } else if (recentCount > 0) {
-      showToast(`已同步当前 ${curCount} / 历史 ${hisCount} 份作业（近 ${recentCount} 张试卷已就绪）`, 'ok');
     } else {
-      showToast(prefetchRecent === 0 ? `已同步当前 ${curCount} / 历史 ${hisCount} 份作业（未启动检索）` : `已同步当前 ${curCount} / 历史 ${hisCount} 份作业`, 'ok');
+      showToast(prefetchRecent === 0
+        ? `已同步当前 ${curCount} / 历史 ${hisCount} 份作业（未启动检索）`
+        : `已同步当前 ${curCount} / 历史 ${hisCount} 份作业（没有待解析的新试卷）`, 'ok');
     }
 
     if (appState.selectedHwId) {
@@ -5287,7 +5286,9 @@ function schedulePoll() {
     if (appState.activeTask && ['running', 'stopping'].includes(appState.activeTask.state)) {
       schedulePoll();
     }
-  }, 160);
+  // 轮询间隔：把 160ms 提到 1s。任务进度仍然够用，但同一时刻打到
+  // /api/tasks 的请求少了约八成，全局锁的争抢和 swap 抖动时的卡顿感都跟着降。
+  }, 1000);
 }
 function stopPolling() {
   if (appState.pollTimer) {
@@ -5411,7 +5412,7 @@ function handleTaskFinished(task) {
     } else if (task.kind === 'prefetch') {
       const okCount = (task.completed_ids || []).length;
       const failCount = (task.failed_ids || []).length;
-      showToast(task.label || `已并发检索 ${okCount} 张试卷`, failCount ? 'warn' : 'ok');
+      showToast(task.label || '最新试卷已预解析完成', failCount ? 'warn' : 'ok');
     } else if (task.kind === 'auto') {
       appState.autoIds.add(task.homework_id);
       // 同步本地缓存列表里的分数，无需再次请求云端
@@ -5632,7 +5633,7 @@ $('btnStopTask').addEventListener('click', async () => {
 
 function taskKindLabel(kind) {
   if (kind === 'auto') return '自动完成';
-  if (kind === 'prefetch') return '并发检索';
+  if (kind === 'prefetch') return '预解析';
   return '试卷解析';
 }
 
@@ -5776,7 +5777,7 @@ function renderTaskPopover() {
           </div>
         </div>
         <div class="tp-meta">
-          <span class="tp-label">同步「待完成」与「已完成」并准备并发检索…</span>
+          <span class="tp-label">同步「待完成」与「已完成」并准备预解析最新试卷…</span>
         </div>
       </div>
     `);
@@ -5794,7 +5795,7 @@ function renderTaskPopover() {
     const itemCls = st === 'stopping' ? 'is-stopping' : (isActive ? 'is-running' : '');
     const fillCls = st === 'done' ? 'is-done' : st === 'error' ? 'is-error' : st === 'stopped' ? 'is-stopped' : '';
     const stateCls = `is-${st}`;
-    const title = task.homework_name || (task.kind === 'prefetch' ? '近 5 张试卷并发检索' : '后台任务');
+    const title = task.homework_name || (task.kind === 'prefetch' ? '最新试卷预解析' : '后台任务');
     const detailHtml = task.kind === 'parse' ? buildTaskDetailHtml(task.detail) : '';
     const lanes = Array.isArray(task.lanes) ? task.lanes : [];
     const lanesHtml = task.kind === 'prefetch' && lanes.length > 0
