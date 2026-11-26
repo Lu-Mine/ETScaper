@@ -60,6 +60,8 @@ python tests_api.py
 | `ETS100_SECRET_KEY` | 云端请求的签名密钥，取自你所使用的官方客户端。**本项目不随源码分发**，需自行提供 | 必填 |
 | `ETSCAPER_SITE_PASSWORD` | 控制台访问口令。未设置时每次启动生成随机临时口令并打印到控制台 | 可选 |
 
+把上面两个变量写进 `backend/.env.local`（该文件已被 `.gitignore` 排除），`start.bat` / `start-dev.bat` 会自动加载。
+
 ## 📚 相关文档
 
 - **协议与实现细节**：[Tech.md](Tech.md)
