@@ -62,10 +62,28 @@ python tests_api.py
 
 把上面两个变量写进 `backend/.env.local`（该文件已被 `.gitignore` 排除），`start.bat` / `start-dev.bat` 会自动加载。
 
+### 如何获得 `ETS100_SECRET_KEY`
+
+它是官方客户端用于请求签名的固定字符串（`sign = md5(pid + 时间戳 + body_b64 + secret)`）。本项目不附带该值，可通过两种途径取得：
+
+- **社区公开实现**：上游项目及其仍公开的早期分支（如 [`th-dd/Fuck_ets100`](https://github.com/th-dd/Fuck_ets100)）的源码中可见其取值
+- **官方客户端**：从你所使用的客户端实现中提取
+
+该值属于服务方的协议参数，开源许可证（含 GPL）并不覆盖它。请在你自己的账号授权范围内使用，并自行承担相应责任。
+
 ## 📚 相关文档
 
 - **协议与实现细节**：[Tech.md](Tech.md)
 - **产品与设计规范**：[PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md)
+
+## 🙏 致谢
+
+本项目的协议链路探索，最初参考了社区已有的 e 听说（ETS100）逆向实现：
+
+- [`laststudio/Fuck_ets100`](https://github.com/laststudio/Fuck_ets100) —— 早期以 GPL-3.0 发布，现已闭源
+- [`th-dd/Fuck_ets100`](https://github.com/th-dd/Fuck_ets100) —— 保留了早期 GPL-3.0 版本的源码
+
+这些工作在云端协议结构、设备绑定流程与试卷包解密方向上提供了先导性的说明，省去了大量试错。本项目的 Python 实现为独立编写、未复制其源码；此致谢出于尊重，不构成任何许可证义务。
 
 ## 📄 许可证
 
