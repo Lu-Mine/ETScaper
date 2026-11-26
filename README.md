@@ -66,7 +66,7 @@ python tests_api.py
 
 它是官方客户端用于请求签名的固定字符串（`sign = md5(pid + 时间戳 + body_b64 + secret)`）。本项目不附带该值，可通过两种途径取得：
 
-- **社区公开实现**：上游项目及其仍公开的早期分支（如 [`th-dd/Fuck_ets100`](https://github.com/th-dd/Fuck_ets100)）的源码中可见其取值
+- **社区公开实现**：上游项目及其仍公开的早期分支（如 [`th-dd/Fuck_ets100`](https://github.com/th-dd/Fuck_ets100)）的源码中可见其取值，位置见 `app/src/main/java/com/shuaiqiu/fuckets100/ETS100ApiClient.kt` 的 `SECRET_KEY` 常量
 - **官方客户端**：从你所使用的客户端实现中提取
 
 该值属于服务方的协议参数，开源许可证（含 GPL）并不覆盖它。请在你自己的账号授权范围内使用，并自行承担相应责任。
