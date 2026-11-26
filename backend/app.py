@@ -45,7 +45,13 @@ FRONTEND = os.path.join(os.path.dirname(BASE_DIR), "frontend", "index.html")
 SESSION_COOKIE = "ets_sid"
 DEFAULT_SID = "default"
 _SID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
-SITE_PASSWORD = os.environ.get("ETSCAPER_SITE_PASSWORD", "CHANGE_ME")
+_site_password_env = os.environ.get("ETSCAPER_SITE_PASSWORD", "")
+if _site_password_env:
+    SITE_PASSWORD = _site_password_env
+else:
+    # 不内置默认口令：未配置时每次启动生成临时密码并打印到控制台
+    SITE_PASSWORD = os.urandom(9).hex()
+    print(f"[ETScape] 未设置 ETSCAPER_SITE_PASSWORD，本次运行临时密码：{SITE_PASSWORD}")
 
 app = FastAPI(title="e听说自动完成")
 

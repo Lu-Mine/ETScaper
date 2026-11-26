@@ -6,3 +6,8 @@ __pycache__/
 backend/session.json
 backend/session.json.tmp
 backend/sessions/
+
+# 工具与虚拟环境产物
+.impeccable/
+.venv/
+*.log

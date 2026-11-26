@@ -53,8 +53,20 @@ python -m ets100.tests_cancel
 python tests_api.py
 ```
 
-## 🔗 来源与相关文档
+## ⚙️ 配置
 
-- **上游出处**：基于 [`上游实现`](https://example.invalid/)（Android / Kotlin）独立实现，将云端协议链路迁移至 PC FastAPI 后端与独立 Web 操作台，并新增多用户会话隔离、防顶号策略与按大题配分能力
+| 环境变量 | 作用 | 是否必填 |
+|---|---|---|
+| `ETS100_SECRET_KEY` | 云端请求的签名密钥，取自你所使用的官方客户端。**本项目不随源码分发**，需自行提供 | 必填 |
+| `ETSCAPER_SITE_PASSWORD` | 控制台访问口令。未设置时每次启动生成随机临时口令并打印到控制台 | 可选 |
+
+## 📚 相关文档
+
 - **协议与实现细节**：[Tech.md](Tech.md)
 - **产品与设计规范**：[PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md)
+
+## 📄 许可证
+
+[MIT](LICENSE)
+
+本项目为独立实现，仅供个人学习与技术研究使用。使用者需自行承担遵守所在平台服务条款与当地法律法规的责任。
