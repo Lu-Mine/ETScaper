@@ -55,26 +55,21 @@ python tests_api.py
 
 ## ⚙️ 配置
 
+云端请求的签名密钥（`ETS100_SECRET_KEY`）已经内置：[`backend/ets100/client.py`](backend/ets100/client.py) 与 Android 的 [`app/build.gradle.kts`](android/app/build.gradle.kts) 各写死一份，两处取值相同。克隆下来直接能跑，不需要环境变量或 `local.properties`。
+
+唯一可选的是控制台访问口令：
+
 | 环境变量 | 作用 | 是否必填 |
 |---|---|---|
-| `ETS100_SECRET_KEY` | 云端请求的签名密钥，取自你所使用的官方客户端。**本项目不随源码分发**，需自行提供 | 必填 |
 | `ETSCAPER_SITE_PASSWORD` | 控制台访问口令。未设置时每次启动生成随机临时口令并打印到控制台 | 可选 |
 
-把上面两个变量写进 `backend/.env.local`（该文件已被 `.gitignore` 排除），`start.bat` / `start-dev.bat` 会自动加载。
-
-### 如何获得 `ETS100_SECRET_KEY`
-
-它是官方客户端用于请求签名的固定字符串（`sign = md5(pid + 时间戳 + body_b64 + secret)`）。本项目不附带该值，可通过两种途径取得：
-
-- **社区公开实现**：上游项目及其仍公开的早期分支（如 [`th-dd/Fuck_ets100`](https://github.com/th-dd/Fuck_ets100)）的源码中可见其取值，位置见 `app/src/main/java/com/shuaiqiu/fuckets100/ETS100ApiClient.kt` 的 `SECRET_KEY` 常量
-- **官方客户端**：从你所使用的客户端实现中提取
-
-该值属于服务方的协议参数，开源许可证（含 GPL）并不覆盖它。请在你自己的账号授权范围内使用，并自行承担相应责任。
+写进 `backend/.env.local`（该文件已被 `.gitignore` 排除）即可，`start.bat` / `start-dev.bat` 会自动加载。
 
 ## 📚 相关文档
 
 - **协议与实现细节**：[Tech.md](Tech.md)
 - **产品与设计规范**：[PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md)
+- **原生 Android 客户端方案**：[ANDROID.md](ANDROID.md)
 
 ## 🙏 致谢
 
