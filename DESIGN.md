@@ -52,9 +52,11 @@ typography:
     lineHeight: 1.45
     letterSpacing: "normal"
 rounded:
-  sm: "6px"
-  md: "8px"
-  lg: "12px"
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "22px"
   pill: "9999px"
 spacing:
   xs: "4px"
@@ -67,24 +69,32 @@ components:
     backgroundColor: "{colors.cobalt-primary}"
     textColor: "{colors.pure-surface}"
     rounded: "{rounded.md}"
-    padding: "10px 18px"
+    height: "36px"
+    padding: "0 14px"
   button-primary-hover:
     backgroundColor: "{colors.cobalt-deep}"
   button-secondary:
     backgroundColor: "{colors.pure-surface}"
     textColor: "{colors.ink-primary}"
     rounded: "{rounded.md}"
-    padding: "10px 16px"
+    height: "36px"
+    padding: "0 14px"
   input-field:
     backgroundColor: "{colors.pure-surface}"
     textColor: "{colors.ink-primary}"
     rounded: "{rounded.md}"
-    padding: "10px 12px"
+    height: "38px"
+    padding: "8px 12px"
   surface-panel:
     backgroundColor: "{colors.pure-surface}"
     textColor: "{colors.ink-primary}"
     rounded: "{rounded.lg}"
     padding: "24px"
+  entry-card:
+    backgroundColor: "{colors.pure-surface}"
+    rounded: "{rounded.xl}"
+    padding: "24px"
+    elevation: "{elevation.lg}"
 ---
 
 # Design System: ETScaper Academic Workbench
@@ -140,48 +150,73 @@ A restrained product palette: cool-slate structural neutrals carry 90%+ of the s
 **Character:** Google Sans renders Latin letters, digits, and punctuation while falling back cleanly to PingFang SC for CJK characters, paired with tabular numerals for scores and tables. Fixed `rem` modular steps prevent unpredictable resizing across sidebars and dense tables.
 
 ### Hierarchy
-- **Headline** (650, `1.375rem`, `line-height: 1.25`, `letter-spacing: -0.015em`): Selected homework title and confirmation dialog headings.
+- **Headline** (650, `1.3125rem`, `line-height: 1.28`, `letter-spacing: -0.02em`): Selected homework title, entry-card heading and dialog titles.
 - **Title** (600, `1.125rem`, `line-height: 1.35`, `letter-spacing: -0.01em`): Top header product title and section group headers (`Section A · 听短对话选答案`).
-- **Body** (400, `1rem` / `16px`, `line-height: 1.65`): Question stems, listening scripts, and reading passages (`max-width: 68ch` for optimal reading rhythm).
+- **Body** (400, `1rem` / `16px`, `line-height: 1.75` on question stems and transcripts / `1.6` elsewhere): Question stems, listening scripts, and reading passages (`max-width: 68ch` for optimal reading rhythm).
 - **Label** (500, `0.8125rem`, `line-height: 1.4`): Form labels, filter chips, status badges, and compact metadata.
-- **Mono** (500, `0.8125rem`, `font-variant-numeric: tabular-nums`): Question numbers (`01`), scores (`32.28 / 35`), percentages (`95%`), and homework IDs.
+- **Mono** (500, `0.8125rem`, `font-variant-numeric: tabular-nums`): Question numbers (`01`), scores (`32.28 / 35`), percentages (`95%`), and homework IDs. Digits intentionally stay on the system sans so counters match the surrounding text; true monospace (`--lm-font-mono`, JetBrains Mono stack) is reserved for identifiers, package directories and code, via `.lm-code`.
 
 ### Named Rules
 **The Readable Measure Rule.** Question stems, transcripts, and reference oral answers are capped at `68ch` even on wide desktop viewports, while data tables (submission ledger and template diagnostics) may span the full workbench width.
 
 ## 4. Elevation
 
-**The Flat-By-Default Rule.** Surfaces are flat at rest and separated by clean `1px` hairline borders (`--line`) and subtle background value shifts (`--bg-canvas` vs `--bg-surface` vs `--bg-subtle`). Drop shadows are omitted from static cards and never combined with `1px` borders to form "ghost cards". Only modal `<dialog>` backdrops and sticky headers use subtle structural separation (`0 8px 24px rgba(15, 23, 42, 0.08)` on `<dialog>`).
+**The Three-Layer Surface Rule.** Depth is carried by exactly three surface tiers, each separated by a hairline (`--lm-line`) plus one value step:
 
-In dark mode (`[data-theme="dark"]`), depth relies strictly on a 3-step surface lightness ramp (`14%` canvas, `18%` primary panel, `22%` elevated sub-surface) with zero shadows.
+1. **Canvas** (`--lm-bg`): the desk everything sits on — workbench ground, gate atmosphere.
+2. **Surface** (`--lm-surface`): reading sheets, the sticky tab rail, list rows on hover — hairline border + `--lm-shadow-sm` + `--lm-shadow-inset-hairline` (the 1px lit top edge).
+3. **Popover** (`--lm-popover`): task popover, toasts, dialogs — hairline + `--lm-shadow-md`.
+
+A fourth, hero tier (`--lm-shadow-lg`) is reserved for the entry card and modal dialogs; it never appears on in-flow content.
+
+**The Frosted Chrome Rule.** The 56px topbar is the only translucent surface: `color-mix(surface 76%, transparent)` with `backdrop-filter: blur(12px) saturate(1.4)` and a hairline seam. The sticky tab rail underneath it stays fully opaque so paper text never ghosts through a pinned band. Frosted blur is chrome, never decoration on cards.
+
+**The Two-Tier Chrome Rule.** Desktop pins exactly two bands — topbar + tab rail (`--sticky-topbar-h` + `--sticky-tabs-h`, measured at runtime). The homework header and reader toolbar scroll away; no third stacked bar.
+
+In dark mode depth follows the same hierarchy on a lightness ramp: `0.145` canvas → `0.186` subtle → `0.208` surface → `0.248` hover → `0.228` popover. Shadows stay soft and dark-tinted, no glow.
 
 ## 5. Components
 
 Tactile, predictable product controls with complete state coverage (`default`, `hover`, `focus-visible`, `active`, `disabled`, `loading`, `error`).
 
 ### Buttons
-- **Shape:** Gently rounded (`8px` radius). Minimum height `40px` desktop / `44px` touch target on mobile.
-- **Primary:** Solid Cobalt Primary (`#2563eb`) background, `#ffffff` text, `10px 18px` padding, transparent border.
-- **Hover / Focus:** Shifts to Cobalt Deep (`#1d4ed8`); keyboard focus renders a `2px solid` Cobalt Primary ring with `2px` offset.
-- **Secondary / Danger:** White surface with `1px solid #cbd5e1` border; danger actions use Crimson Err text and tint on hover without shouting at rest.
+- **Shape:** `12px` radius (`--lm-radius-md`), compact variant `8px`. Height rhythm `36px` default / `32px` small / `42px` entry CTA; `44px` touch target on mobile.
+- **Primary:** Solid Cobalt Primary background, `#ffffff` text, `0 14px` padding, transparent border, `--lm-shadow-sm` at rest.
+- **Hover / Focus:** Shifts to Cobalt Deep with `--lm-shadow-md`; press collapses to `translate: scale(0.985)` with the shadow removed; keyboard focus renders a `3px` `--lm-ring` halo (`0 0 0 3px`), never a clipped outline.
+- **Hierarchy:** one filled primary per surface; secondary = hairline + surface; ghost = borderless label (`hover: --bg-subtle`); danger = soft tint surface with Crimson Err text, no border.
 
 ### Cards / Containers
-- **Corner Style:** `12px` radius on major workbench sheets; `8px` on inner option blocks and list items. Never exceed `16px` on containers.
-- **Background:** Pure Surface (`#ffffff`) on Slate Canvas (`#f8fafc`).
-- **Border:** `1px solid #e2e8f0`. Never nest bordered cards more than two levels or use `border-left` / `border-right` stripes `> 1px`.
-- **Internal Padding:** `20px–24px` for workbench sheets, `12px–16px` for question items.
+- **Corner Style:** `22px` on the entry card, `16px` on sheets/auto-complete cards, `12px` on inner blocks and list rows, `8px` on compact rows; pill only for switches, progress tracks and drag handles.
+- **Background:** Pure Surface on Slate Canvas; the workbench itself is canvas with hairline separators, not a white slab.
+- **Border:** hairline `--lm-line`; strong `--lm-line-strong` only on inputs and popover edges. No accent stripes thicker than `2px`, no nested bordered cards.
+- **Internal Padding:** `20px–24px` for sheets, `12px–16px` for list rows and question items.
 
 ### Inputs / Fields
-- **Style:** Pure Surface (`#ffffff`) background, `1px solid #cbd5e1` border, `8px` radius, `10px 12px` padding, visible `<label>` above every field.
-- **Focus:** Border shifts to Cobalt Primary with an accessible `3px` outer cobalt halo (`color-mix`).
-- **Error / Disabled:** Crimson Err border + inline message connected via `aria-describedby`.
+- **Style:** Surface background, `1px solid --lm-line-strong` border, `12px` radius, `38px` height (`--lm-field-h`), visible `<label>` above every field.
+- **Focus:** Border shifts to Cobalt Primary with a `3px` `--lm-ring` halo; hover raises the border to `--lm-muted`.
+- **Spotlight:** pointer-tracked radial tint (`--lm-spot-x/y`, 120px) on text fields only, disabled on touch and whenever a reduced-motion preference is active.
+- **Error / Disabled:** Crimson Err border + inline message connected via `aria-describedby`; disabled drops to 50% with a muted surface.
 
 ### Navigation & Tabs
-- **Sidebar List:** Compact homework rows with active Cobalt Tint wash (`#eff6ff`) and full `1px` Cobalt border—never a thick left accent bar.
-- **Workspace Tabs:** Horizontal segmented underline/pill bar (`试题与答案`, `提交成绩单`, `官方模板对账`) preserving state without destroying sibling panels.
+- **Sidebar List:** rows with `--lm-radius-sm`, hover surface, and an active state of soft cobalt wash plus a `2px` left indicator that grows in (`scaleY 0.4 → 1`). Title stays ink-colored — never cobalt text on cobalt tint.
+- **Segmented control / Workspace tabs / Section rail:** each carries one shared sliding indicator (`data-slot="tabs-indicator"`): a raised pill for the segmented control (`data-variant="seg"`), a `2px` cobalt underline for the tab rail (`tab`) and the section jump rail (`rail`). Geometry is written as `left` + `width` and glides on `280ms` `--lm-ease-out`, landing instantly under reduced motion; a `ResizeObserver` keeps it glued across re-renders and resizes.
+- **Section rail:** text + underline only — no pill clusters. Rails scroll horizontally on phones with a trailing-edge fade, never a hard-clipped label.
+
+### Collapsible exam sections
+- Header row carries the section title plus a quiet `N 题 ⌄` toggle; the fold animates `grid-template-rows: 1fr → 0fr` on `280ms` `--lm-ease-in-out` with the chevron rotating `-90°` on the same curve. Collapsed sections stay in the section rail and auto-expand when jumped to.
 
 ### Confirmation Dialog (`<dialog>`)
-- Native top-layer modal (`showModal()`) used strictly for cloud-session confirmations (`顶号` notice, paper download confirmation, and irreversible auto-complete submission).
+- Native top-layer modal (`showModal()`), surface `--lm-popover`, hairline border, `16px` radius, `--lm-shadow-lg`.
+- Desktop entry: `scale(0.97 → 1)` + fade on `280ms` `--lm-ease-out`; exit on `180ms` `--lm-ease-in-out`.
+- `<= 640px`: the same dialog docks as a bottom sheet — full width, `22px` top corners, `4×40px` drag indicator, `lmSheetIn` slide-up, `88dvh` cap, safe-area padding.
+
+### Toast
+- Floating popover surface with hairline, semantic leading icon (ok/err/warn/info), `--lm-shadow-md`; enters `translateY(10px) scale(0.98) → 0` on `280ms` `--lm-ease-out`, exits symmetric on `180ms`.
+- Stack caps at four; on phones the stack spans the safe width above the home bar.
+
+### Motion
+- Every transition consumes `--lm-dur-*` and `--lm-ease-*`; no ad-hoc `300ms ease-in-out`.
+- `html[data-motion="off"]` and `prefers-reduced-motion: reduce` collapse all durations to `0.001ms` and let the shared indicator/blur land instantly; elements marked `data-reduced-motion="fade"` keep a `150ms` opacity trace.
 
 ## 6. Do's and Don'ts
 
@@ -189,11 +224,28 @@ Tactile, predictable product controls with complete state coverage (`default`, `
 - **Do** use `1rem` (`16px`) minimum font size for question stems and prose, capped at `68ch` measure.
 - **Do** highlight correct multiple-choice options inline with both an explicit `正确答案` / checkmark badge and `#ecfdf5` tint (`>= 4.5:1` text contrast).
 - **Do** show real-time score estimation (`目标分 ≈ X / 总分`) next to the target score rate control.
-- **Do** ensure every interactive element has `:focus-visible` outlines and `44x44px` minimum touch hit targets on small viewports.
+- **Do** ensure every interactive element has `:focus-visible` rings and `44x44px` minimum touch hit targets on small viewports.
+- **Do** keep one sliding indicator per tab surface and let it glide on `--lm-dur-2` / `--lm-ease-out`, snapping instantly under reduced motion.
+- **Do** keep exactly two sticky chrome bands on desktop (topbar + tab rail) and pin the rest with `position: static`.
 
 ### Don'ts:
 - **Don't** use warm-cream/sand body backgrounds (`#f6f6f4`), neon-on-black dark mode, or generic SaaS hero-metric cards.
-- **Don't** use `border-left` or `border-right` greater than `1px` as a colored accent stripe on cards, options, or callouts.
-- **Don't** combine `1px` borders with wide soft drop shadows (`blur >= 16px`) on cards or buttons.
-- **Don't** use `background-clip: text` gradients, decorative glassmorphism blurs, or `border-radius >= 24px` on cards/inputs.
+- **Don't** use `border-left` / `border-right` thicker than `2px` as an accent stripe; the sidebar active state is a `2px` indicator or a soft wash, nothing heavier.
+- **Don't** stack shadow tiers on in-flow content cards — canvas, surface, popover, and the hero/modal tier are the only elevations, and no surface mixes `--lm-shadow-lg` with in-flow content.
+- **Don't** use `background-clip: text` gradients, decorative glassmorphism, or `border-radius >= 24px` on cards/inputs; the functional topbar blur is the single exception and stays in the chrome.
+- **Don't** reintroduce a third stacked sticky bar, pill clusters for section jumps, or the legacy `.seg-glider` / `.tab-glider` blocks.
 - **Don't** fire unconfirmed cloud login/sync requests on page load or homework selection.
+- **Don't** persist anything in `localStorage` / `sessionStorage`; folded sections, view mode and the auto-complete config live in page memory only.
+
+## 7. Token Layer (Lumetry Alignment)
+
+`frontend/index.html` is a zero-build single file, so the whole system lives in one `<style>` block with two strictly separated layers.
+
+**Structure layer (`--lm-*`, brand-agnostic).** Typography stacks (`--lm-font-*`, with `--lm-font-numeric` keeping digits on the system sans and `--lm-font-mono` reserved for IDs and codes), rhythm (`--lm-leading-body: 1.6`, `--lm-leading-reading: 1.75`, `--lm-track-tight: -0.02em`, `--lm-measure-reading: 68ch`), geometry (`--lm-hairline`, `--lm-radius-xs…xl`), elevation (`--lm-shadow-sm` / `-md` / `-lg`, tinted by `--lm-shadow-tint`), motion (`--lm-dur-instant` … `--lm-dur-4`, `--lm-ease-out` / `-in-out` / `-snappy`) and the z-scale (`--lm-z-*`). Adding a new project theme never touches this layer.
+
+**Theme layer (`--lm-*` color slots, ETScaper cool-slate).** `--lm-bg`, `--lm-bg-subtle`, `--lm-surface`, `--lm-surface-hover`, `--lm-popover`, `--lm-scrim`, `--lm-ink`, `--lm-ink-secondary`, `--lm-muted`, `--lm-line`, `--lm-line-strong`, `--lm-accent` (+ `-hover` / `-ink` / `-soft` / `-line`), `--lm-ring`, `--lm-success|warning|danger` with paired `-soft` / `-line`. Every legacy variable (`--bg-canvas`, `--ink-1`, `--accent-tint`, `--ok`, `--dur`, `--ease`, …) is an alias into these slots, so markup never needs rewriting. Color literals exist only in the two theme blocks; `color-scheme: light|dark` is declared explicitly, and the OS preference is resolved once into `data-theme` at boot so there is exactly one dark palette.
+
+**Motion contract.** `html[data-motion="on"|"off"]` is explicit intent and outranks `prefers-reduced-motion`; without the attribute the OS decides. Elements that should keep a trace of feedback opt into `[data-reduced-motion="fade"]`. Theme switching uses View Transitions (`::view-transition-old/new(root)`, `--lm-dur-4` dissolve) with an `html[data-theme-transition="css"]` token-color fallback, and the sun/moon toggle icons (`data-slot="theme-toggle-icon"`) are excluded so their rotation stays snappy.
+
+**Scroll chrome.** Native, slim scrollbars stay available for long papers, tables and dialogs; only overlay chrome that previously hid its track carries `.lm-overlay-scroll`, scoped to `@media (pointer: fine)`.
+

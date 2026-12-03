@@ -2,170 +2,383 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ETScaper</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cg transform='translate(4 4)' fill='none' stroke='%23ffffff' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7'/%3E%3Cpath d='M4.5 12H11'/%3E%3Cpath d='M15.5 9.2a4.2 4.2 0 0 1 0 5.6'/%3E%3Cpath d='M18.4 6.6a7.8 7.8 0 0 1 0 10.8'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<script>
+  /* Resolve the OS color preference into data-theme before first paint, so the
+     theme layer needs exactly one dark block instead of a duplicated media copy.
+     Session-only: nothing is written to storage. */
+  (function () {
+    var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    document.documentElement.setAttribute('data-theme', mq && mq.matches ? 'dark' : 'light');
+  })();
+</script>
 <style>
+  /* ------------------------------------------------------------------
+     Lumetry token layer — structure only (typography · geometry ·
+     elevation · motion · z-scale). No brand color lives here.
+     ------------------------------------------------------------------ */
   :root {
-    --bg-canvas: oklch(0.985 0.003 250);
-    --bg-surface: oklch(1 0 0);
-    --bg-subtle: oklch(0.968 0.005 250);
-    --bg-muted: oklch(0.942 0.008 250);
+    /* Typography stacks */
+    --lm-font-sans: "Google Sans", "Inter", "PingFang SC", "PingFang TC", "PingFang HK", "苹方-简", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --lm-font-display: "Google Sans", "Space Grotesk", "Inter", "PingFang SC", "PingFang TC", "PingFang HK", system-ui, sans-serif;
+    --lm-font-serif: "Newsreader", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+    --lm-font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
+    /* Digits stay on the system sans (tabular); IDs and codes use --lm-font-mono */
+    --lm-font-numeric: var(--lm-font-sans);
 
-    --ink-1: oklch(0.205 0.02 250);
-    --ink-2: oklch(0.41 0.018 250);
-    --ink-3: oklch(0.47 0.016 250);
+    /* Typography rhythm */
+    --lm-track-tight: -0.02em;
+    --lm-track-snug: -0.01em;
+    --lm-track-wide: 0.01em;
+    --lm-leading-tight: 1.25;
+    --lm-leading-body: 1.6;
+    --lm-leading-reading: 1.75;
+    --lm-measure-reading: 68ch;
 
-    --line: oklch(0.905 0.008 250);
-    --line-strong: oklch(0.82 0.012 250);
+    /* Type scale */
+    --lm-text-xs: 0.75rem;
+    --lm-text-sm: 0.8125rem;
+    --lm-text-ui: 0.875rem;
+    --lm-text-body: 1rem;
+    --lm-text-lg: 1.125rem;
+    --lm-text-xl: 1.375rem;
 
-    --accent: oklch(0.50 0.19 258);
-    --accent-hover: oklch(0.44 0.19 258);
-    --accent-ink: oklch(0.99 0 0);
-    --accent-tint: oklch(0.96 0.024 258);
-    --accent-line: oklch(0.84 0.07 258);
-    --sync-progress-bg: oklch(0.39 0.19 258);
+    /* Geometry — Lumetry crisp geometry scale (4 · 8 · 12 · 16 · 22) */
+    --lm-hairline: 1px;
+    --lm-radius-xs: 4px;
+    --lm-radius-sm: 8px;
+    --lm-radius-md: 12px;
+    --lm-radius-lg: 16px;
+    --lm-radius-xl: 22px;
+    --lm-radius-pill: 9999px;
+    /* Chrome metrics */
+    --lm-topbar-h: 56px;
+    --lm-btn-h: 36px;
+    --lm-btn-h-sm: 32px;
+    --lm-field-h: 38px;
 
-    --ok: oklch(0.47 0.14 155);
-    --ok-tint: oklch(0.965 0.025 155);
-    --ok-line: oklch(0.84 0.06 155);
+    /* Spacing */
+    --lm-space-1: 0.25rem;
+    --lm-space-2: 0.5rem;
+    --lm-space-3: 0.75rem;
+    --lm-space-4: 1rem;
+    --lm-space-5: 1.25rem;
+    --lm-space-6: 1.5rem;
+    --lm-space-8: 2rem;
 
-    --warn: oklch(0.50 0.14 68);
-    --warn-tint: oklch(0.97 0.03 82);
-    --warn-line: oklch(0.86 0.07 78);
+    /* Elevation — tinted so each theme can re-base the shadow hue */
+    --lm-shadow-tint: 15 23 42;
+    --lm-shadow-sm: 0 1px 2px rgb(var(--lm-shadow-tint) / 0.07), 0 1px 1px rgb(var(--lm-shadow-tint) / 0.04);
+    --lm-shadow-md: 0 8px 24px -8px rgb(var(--lm-shadow-tint) / 0.14), 0 2px 6px -2px rgb(var(--lm-shadow-tint) / 0.06);
+    --lm-shadow-lg: 0 20px 44px -16px rgb(var(--lm-shadow-tint) / 0.20), 0 4px 12px -4px rgb(var(--lm-shadow-tint) / 0.08);
+    /* Hairline top highlight that gives a surface its crisp lit edge */
+    --lm-shadow-inset-hairline: inset 0 1px 0 rgb(255 255 255 / 0.55);
 
-    --err: oklch(0.50 0.19 25);
-    --err-tint: oklch(0.965 0.025 25);
-    --err-line: oklch(0.85 0.07 25);
+    /* Motion */
+    --lm-dur-instant: 120ms;
+    --lm-dur-1: 180ms;
+    --lm-dur-2: 280ms;
+    --lm-dur-3: 360ms;
+    --lm-dur-4: 440ms;
+    --lm-dur-reduced-fade: 150ms;
+    --lm-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --lm-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+    --lm-ease-snappy: cubic-bezier(0.34, 1.48, 0.64, 1);
 
-    --radius-sm: 6px;
-    --radius-md: 8px;
-    --radius-lg: 12px;
-    --radius-pill: 9999px;
-
-    --space-1: 0.25rem;
-    --space-2: 0.5rem;
-    --space-3: 0.75rem;
-    --space-4: 1rem;
-    --space-5: 1.25rem;
-    --space-6: 1.5rem;
-    --space-8: 2rem;
-
-    --text-xs: 0.75rem;
-    --text-sm: 0.8125rem;
-    --text-ui: 0.875rem;
-    --text-body: 1rem;
-    --text-lg: 1.125rem;
-    --text-xl: 1.375rem;
-
-    --font-sans: "Google Sans", "PingFang SC", "PingFang TC", "PingFang HK", "苹方-简", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --font-mono: var(--font-sans);
-
-    --ease: cubic-bezier(0.22, 1, 0.36, 1);
-    --ease-in: cubic-bezier(0.64, 0, 0.78, 0);
-    --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-    --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
-    --dur-fast: 140ms;
-    --dur: 190ms;
-    --dur-panel: 240ms;
-    --dur-view: 270ms;
-
-    --z-sticky: 10;
-    --z-dropdown: 20;
-    --z-modal-backdrop: 30;
-    --z-modal: 40;
-    --z-toast: 50;
+    /* Z-scale */
+    --lm-z-base: 0;
+    --lm-z-sticky: 20;
+    --lm-z-header: 40;
+    --lm-z-popover: 60;
+    --lm-z-backdrop: 70;
+    --lm-z-modal: 80;
+    --lm-z-toast: 100;
+    --lm-toast-top-offset: 4.75rem;
   }
 
+  /* ------------------------------------------------------------------
+     ETScaper theme layer — cool-slate (hue 250) canvas, cobalt (258)
+     accent. This is the only place color literals are allowed.
+     ------------------------------------------------------------------ */
+  :root {
+    color-scheme: light;
+
+    --lm-bg: oklch(0.985 0.003 250);
+    --lm-bg-subtle: oklch(0.968 0.005 250);
+    --lm-bg-muted: oklch(0.942 0.008 250);
+    --lm-surface: oklch(1 0 0);
+    --lm-surface-hover: oklch(0.975 0.004 250);
+    --lm-popover: oklch(1 0 0);
+    --lm-scrim: oklch(0.18 0.015 250 / 0.45);
+
+    --lm-ink: oklch(0.205 0.02 250);
+    --lm-ink-secondary: oklch(0.41 0.018 250);
+    --lm-muted: oklch(0.47 0.016 250);
+    --lm-line: oklch(0.905 0.008 250);
+    --lm-line-strong: oklch(0.82 0.012 250);
+
+    --lm-accent: oklch(0.50 0.19 258);
+    --lm-accent-hover: oklch(0.44 0.19 258);
+    --lm-accent-ink: oklch(0.99 0 0);
+    --lm-accent-soft: oklch(0.96 0.024 258);
+    --lm-accent-line: oklch(0.84 0.07 258);
+    --lm-accent-progress: oklch(0.39 0.19 258);
+    --lm-ring: oklch(0.50 0.19 258 / 0.38);
+
+    --lm-success: oklch(0.47 0.14 155);
+    --lm-success-soft: oklch(0.965 0.025 155);
+    --lm-success-line: oklch(0.84 0.06 155);
+
+    --lm-warning: oklch(0.50 0.14 68);
+    --lm-warning-soft: oklch(0.97 0.03 82);
+    --lm-warning-line: oklch(0.86 0.07 78);
+
+    --lm-danger: oklch(0.50 0.19 25);
+    --lm-danger-soft: oklch(0.965 0.025 25);
+    --lm-danger-line: oklch(0.85 0.07 25);
+
+    /* Specular sheen used by progress fills */
+    --lm-sheen: rgb(255 255 255 / 0.26);
+    /* Ambient dot-field pigment for the entry screen */
+    --lm-dot: oklch(0.78 0.015 250);
+  }
+
+  /* ------------------------------------------------------------------
+     Compat aliases — legacy ETScaper variable names resolve through the
+     --lm-* slots, so no call site has to change and themes stay swappable.
+     ------------------------------------------------------------------ */
+  :root {
+    --bg-canvas: var(--lm-bg);
+    --bg-surface: var(--lm-surface);
+    --bg-subtle: var(--lm-bg-subtle);
+    --bg-muted: var(--lm-bg-muted);
+
+    --ink-1: var(--lm-ink);
+    --ink-2: var(--lm-ink-secondary);
+    --ink-3: var(--lm-muted);
+
+    --line: var(--lm-line);
+    --line-strong: var(--lm-line-strong);
+
+    --accent: var(--lm-accent);
+    --accent-hover: var(--lm-accent-hover);
+    --accent-ink: var(--lm-accent-ink);
+    --accent-tint: var(--lm-accent-soft);
+    --accent-line: var(--lm-accent-line);
+    --sync-progress-bg: var(--lm-accent-progress);
+
+    --ok: var(--lm-success);
+    --ok-tint: var(--lm-success-soft);
+    --ok-line: var(--lm-success-line);
+
+    --warn: var(--lm-warning);
+    --warn-tint: var(--lm-warning-soft);
+    --warn-line: var(--lm-warning-line);
+
+    --err: var(--lm-danger);
+    --err-tint: var(--lm-danger-soft);
+    --err-line: var(--lm-danger-line);
+
+    --radius-sm: var(--lm-radius-sm);
+    --radius-md: var(--lm-radius-md);
+    --radius-lg: var(--lm-radius-lg);
+    --radius-pill: var(--lm-radius-pill);
+
+    --space-1: var(--lm-space-1);
+    --space-2: var(--lm-space-2);
+    --space-3: var(--lm-space-3);
+    --space-4: var(--lm-space-4);
+    --space-5: var(--lm-space-5);
+    --space-6: var(--lm-space-6);
+    --space-8: var(--lm-space-8);
+
+    --text-xs: var(--lm-text-xs);
+    --text-sm: var(--lm-text-sm);
+    --text-ui: var(--lm-text-ui);
+    --text-body: var(--lm-text-body);
+    --text-lg: var(--lm-text-lg);
+    --text-xl: var(--lm-text-xl);
+
+    --font-sans: var(--lm-font-sans);
+    --font-mono: var(--lm-font-numeric);
+
+    --ease: var(--lm-ease-out);
+    --ease-in: var(--lm-ease-in-out);
+    --ease-in-out: var(--lm-ease-in-out);
+    --ease-spring: var(--lm-ease-snappy);
+    --dur-fast: var(--lm-dur-instant);
+    --dur: var(--lm-dur-1);
+    --dur-panel: var(--lm-dur-2);
+    --dur-view: var(--lm-dur-2);
+
+    --z-sticky: var(--lm-z-sticky);
+    --z-dropdown: var(--lm-z-popover);
+    --z-modal-backdrop: var(--lm-z-backdrop);
+    --z-modal: var(--lm-z-modal);
+    --z-toast: var(--lm-z-toast);
+  }
+
+  /* Single dark theme source. OS preference is resolved once at boot into
+     data-theme by the head bootstrap, so no duplicate palette block is needed. */
   :root[data-theme="dark"] {
-    --bg-canvas: oklch(0.14 0.012 250);
-    --bg-surface: oklch(0.18 0.013 250);
-    --bg-subtle: oklch(0.22 0.014 250);
-    --bg-muted: oklch(0.26 0.015 250);
+    color-scheme: dark;
+    --lm-shadow-tint: 0 0 0;
+    --lm-shadow-inset-hairline: inset 0 1px 0 rgb(255 255 255 / 0.06);
 
-    --ink-1: oklch(0.93 0.006 250);
-    --ink-2: oklch(0.79 0.010 250);
-    --ink-3: oklch(0.69 0.012 250);
+    --lm-bg: oklch(0.145 0.012 250);
+    --lm-bg-subtle: oklch(0.186 0.013 250);
+    --lm-bg-muted: oklch(0.235 0.014 250);
+    --lm-surface: oklch(0.208 0.013 250);
+    --lm-surface-hover: oklch(0.248 0.014 250);
+    --lm-popover: oklch(0.228 0.013 250);
+    --lm-scrim: oklch(0.08 0.01 250 / 0.62);
 
-    --line: oklch(0.28 0.014 250);
-    --line-strong: oklch(0.37 0.016 250);
+    --lm-ink: oklch(0.93 0.006 250);
+    --lm-ink-secondary: oklch(0.79 0.010 250);
+    --lm-muted: oklch(0.69 0.012 250);
+    --lm-line: oklch(0.28 0.014 250);
+    --lm-line-strong: oklch(0.37 0.016 250);
 
-    --accent: oklch(0.64 0.17 258);
-    --accent-hover: oklch(0.70 0.17 258);
-    --accent-ink: oklch(0.14 0.015 250);
-    --accent-tint: oklch(0.24 0.05 258);
-    --accent-line: oklch(0.39 0.09 258);
-    --sync-progress-bg: oklch(0.74 0.16 258);
+    --lm-accent: oklch(0.64 0.17 258);
+    --lm-accent-hover: oklch(0.70 0.17 258);
+    --lm-accent-ink: oklch(0.14 0.015 250);
+    --lm-accent-soft: oklch(0.24 0.05 258);
+    --lm-accent-line: oklch(0.39 0.09 258);
+    --lm-accent-progress: oklch(0.74 0.16 258);
+    --lm-ring: oklch(0.64 0.17 258 / 0.55);
 
-    --ok: oklch(0.73 0.14 155);
-    --ok-tint: oklch(0.22 0.045 155);
-    --ok-line: oklch(0.38 0.08 155);
+    --lm-success: oklch(0.73 0.14 155);
+    --lm-success-soft: oklch(0.22 0.045 155);
+    --lm-success-line: oklch(0.38 0.08 155);
 
-    --warn: oklch(0.77 0.14 75);
-    --warn-tint: oklch(0.23 0.045 70);
-    --warn-line: oklch(0.40 0.08 72);
+    --lm-warning: oklch(0.77 0.14 75);
+    --lm-warning-soft: oklch(0.23 0.045 70);
+    --lm-warning-line: oklch(0.40 0.08 72);
 
-    --err: oklch(0.71 0.17 25);
-    --err-tint: oklch(0.23 0.045 25);
-    --err-line: oklch(0.40 0.09 25);
+    --lm-danger: oklch(0.71 0.17 25);
+    --lm-danger-soft: oklch(0.23 0.045 25);
+    --lm-danger-line: oklch(0.40 0.09 25);
+
+    --lm-sheen: rgb(255 255 255 / 0.16);
+    --lm-dot: oklch(0.30 0.012 250);
   }
 
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg-canvas: oklch(0.14 0.012 250);
-      --bg-surface: oklch(0.18 0.013 250);
-      --bg-subtle: oklch(0.22 0.014 250);
-      --bg-muted: oklch(0.26 0.015 250);
+  /* ------------------------------------------------------------------
+     Motion contract
+     html[data-motion="on"|"off"] is explicit operator intent and wins over
+     the OS. Without the attribute the OS media query decides. Elements that
+     must keep a trace of feedback opt into [data-reduced-motion="fade"].
+     ------------------------------------------------------------------ */
+  html[data-motion="off"] :not([data-slot="motion-scope"][data-motion="on"], [data-slot="motion-scope"][data-motion="on"] *),
+  html[data-motion="off"] :not([data-slot="motion-scope"][data-motion="on"], [data-slot="motion-scope"][data-motion="on"] *)::before,
+  html[data-motion="off"] :not([data-slot="motion-scope"][data-motion="on"], [data-slot="motion-scope"][data-motion="on"] *)::after,
+  [data-slot="motion-scope"][data-motion="off"],
+  [data-slot="motion-scope"][data-motion="off"] *,
+  [data-slot="motion-scope"][data-motion="off"] *::before,
+  [data-slot="motion-scope"][data-motion="off"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 
-      --ink-1: oklch(0.93 0.006 250);
-      --ink-2: oklch(0.79 0.010 250);
-      --ink-3: oklch(0.69 0.012 250);
-
-      --line: oklch(0.28 0.014 250);
-      --line-strong: oklch(0.37 0.016 250);
-
-      --accent: oklch(0.64 0.17 258);
-      --accent-hover: oklch(0.70 0.17 258);
-      --accent-ink: oklch(0.14 0.015 250);
-      --accent-tint: oklch(0.24 0.05 258);
-      --accent-line: oklch(0.39 0.09 258);
-      --sync-progress-bg: oklch(0.74 0.16 258);
-
-      --ok: oklch(0.73 0.14 155);
-      --ok-tint: oklch(0.22 0.045 155);
-      --ok-line: oklch(0.38 0.08 155);
-
-      --warn: oklch(0.77 0.14 75);
-      --warn-tint: oklch(0.23 0.045 70);
-      --warn-line: oklch(0.40 0.08 72);
-
-      --err: oklch(0.71 0.17 25);
-      --err-tint: oklch(0.23 0.045 25);
-      --err-line: oklch(0.40 0.09 25);
-    }
+  html[data-motion="off"] [data-reduced-motion="fade"],
+  [data-slot="motion-scope"][data-motion="off"] [data-reduced-motion="fade"] {
+    transition-property: opacity !important;
+    transition-duration: var(--lm-dur-reduced-fade) !important;
+    transition-timing-function: var(--lm-ease-in-out) !important;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 0.01ms !important;
+    html:not([data-motion="on"]),
+    html:not([data-motion="on"]) *,
+    html:not([data-motion="on"]) *::before,
+    html:not([data-motion="on"]) *::after {
+      animation-duration: 0.001ms !important;
+      animation-delay: 0ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0.001ms !important;
+      transition-delay: 0ms !important;
       scroll-behavior: auto !important;
+    }
+
+    html:not([data-motion="on"]) [data-reduced-motion="fade"] {
+      transition-property: opacity !important;
+      transition-duration: var(--lm-dur-reduced-fade) !important;
+      transition-timing-function: var(--lm-ease-in-out) !important;
     }
   }
 
-  *, *::before, *::after { box-sizing: border-box; }
-  * {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
+  /* ------------------------------------------------------------------
+     Day/night dissolve — View Transitions first, CSS fallback second.
+     The toggle icons stay excluded so the sun/moon swap keeps its own
+     springy rotation instead of being flattened into a color crossfade.
+     ------------------------------------------------------------------ */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--lm-dur-4);
+    animation-timing-function: var(--lm-ease-in-out);
   }
-  *::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
+
+  html[data-motion="off"]::view-transition-old(root),
+  html[data-motion="off"]::view-transition-new(root) {
+    animation-duration: var(--lm-dur-reduced-fade) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html:not([data-motion="on"])::view-transition-old(root),
+    html:not([data-motion="on"])::view-transition-new(root) {
+      animation-duration: var(--lm-dur-reduced-fade) !important;
+    }
+  }
+
+  html[data-theme-transition="css"]:not([data-motion="off"]) :where(
+    *:not([data-slot="theme-toggle-icon"]):not([data-slot="switch-thumb"]):not([data-slot="tabs-indicator"])
+  ),
+  html[data-theme-transition="css"]:not([data-motion="off"]) :where(
+    *:not([data-slot="theme-toggle-icon"]):not([data-slot="switch-thumb"]):not([data-slot="tabs-indicator"])
+  )::before,
+  html[data-theme-transition="css"]:not([data-motion="off"]) :where(
+    *:not([data-slot="theme-toggle-icon"]):not([data-slot="switch-thumb"]):not([data-slot="tabs-indicator"])
+  )::after {
+    transition-property: background-color, color, border-color, fill, stroke, box-shadow !important;
+    transition-duration: var(--lm-dur-4) !important;
+    transition-timing-function: var(--lm-ease-in-out) !important;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  /* Scrollbars: native and usable for long papers, tables and dialogs.
+     Only custom overlay chrome opts out via .lm-overlay-scroll. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--lm-line-strong) transparent;
+  }
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--lm-line-strong) 90%, transparent);
+    border: 3px solid transparent;
+    border-radius: var(--lm-radius-pill);
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--lm-muted);
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-corner { background: transparent; }
+
+  @media (pointer: fine) {
+    .lm-overlay-scroll { scrollbar-width: none; -ms-overflow-style: none; }
+    .lm-overlay-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
   }
 
   html {
@@ -173,37 +386,36 @@
     font-family: var(--font-sans);
   }
 
-  button, input, select, textarea, code, pre { font-family: inherit; }
+  button, input, select, textarea { font-family: inherit; }
+  code, pre, kbd, samp { font-family: var(--lm-font-mono); }
 
   body {
     margin: 0;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
     background: var(--bg-canvas);
     color: var(--ink-1);
     font-family: var(--font-sans);
     font-size: var(--text-body);
-    line-height: 1.65;
+    line-height: var(--lm-leading-body);
     font-kerning: normal;
     -webkit-font-smoothing: antialiased;
   }
+  main {
+    flex: 1 0 auto;
+    width: 100%;
+  }
 
   :root[data-theme="dark"] body {
-    line-height: 1.7;
-    letter-spacing: 0.008em;
-  }
-  html.theme-transitioning,
-  html.theme-transitioning *,
-  html.theme-transitioning *::before,
-  html.theme-transitioning *::after {
-    transition: background-color 260ms var(--ease-in-out),
-                color 220ms var(--ease-in-out),
-                border-color 220ms var(--ease-in-out),
-                box-shadow 220ms var(--ease-in-out),
-                fill 220ms var(--ease-in-out),
-                stroke 220ms var(--ease-in-out) !important;
+    line-height: var(--lm-leading-reading);
+    letter-spacing: var(--lm-track-wide);
   }
 
   .hide { display: none !important; }
   .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .lm-tabular { font-variant-numeric: tabular-nums; }
+  .lm-code { font-family: var(--lm-font-mono); font-size: var(--lm-text-sm); }
   .sr-only {
     position: absolute; width: 1px; height: 1px;
     padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0;
@@ -216,49 +428,68 @@
     outline-offset: 2px;
   }
 
-  /* Top App Bar */
+  /* ------------------------------------------------------------------
+     Top App Bar — 56px frosted chrome, hairline seam, zero clutter
+     ------------------------------------------------------------------ */
   .topbar {
     position: sticky;
     top: 0;
-    z-index: var(--z-sticky);
-    background: var(--bg-surface);
-    border-bottom: 1px solid var(--line);
+    z-index: var(--lm-z-header);
+    height: var(--lm-topbar-h);
+  }
+  /* Backdrop lives on a pseudo-element so `.topbar` itself never creates a
+     `position: fixed` containing block that would trap mobile `#taskPopover`. */
+  .topbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: color-mix(in oklab, var(--lm-surface) 76%, transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(1.4);
+    backdrop-filter: blur(12px) saturate(1.4);
+    border-bottom: var(--lm-hairline) solid var(--lm-line);
+    box-shadow: var(--lm-shadow-inset-hairline);
   }
   .topbar-inner {
-    max-width: 1170px;
-    min-height: 68px;
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
+    height: 100%;
+    min-height: 0;
     margin: 0 auto;
-    padding: 12px 20px;
+    padding: 0 20px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
   .brand-mark {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    background: var(--accent);
-    color: var(--accent-ink);
+    width: 30px;
+    height: 30px;
+    border-radius: var(--lm-radius-sm);
+    background: var(--lm-accent);
+    color: var(--lm-accent-ink);
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease-in-out);
+    box-shadow: var(--lm-shadow-sm);
+    transition: transform var(--lm-dur-2) var(--lm-ease-out), background-color var(--lm-dur-2) var(--lm-ease-in-out);
   }
   .brand-svg {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
     display: block;
   }
   .brand-wave {
-    transition: transform 240ms var(--ease), opacity 240ms var(--ease-in-out);
+    transition: transform var(--lm-dur-2) var(--ease), opacity var(--lm-dur-2) var(--ease-in-out);
     transform-origin: center;
   }
   .brand:hover .brand-mark {
@@ -292,7 +523,7 @@
   .theme-icon-slot .icon {
     position: absolute;
     inset: 0;
-    transition: transform 260ms var(--ease-in-out), opacity 200ms var(--ease-in-out);
+    transition: transform var(--lm-dur-2) var(--ease-in-out), opacity var(--lm-dur-1) var(--ease-in-out);
   }
   #themeIconSun.is-inactive {
     opacity: 0;
@@ -317,16 +548,101 @@
   }
   .brand-title {
     margin: 0;
-    font-size: 1.1875rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.25;
+    font-family: var(--lm-font-display);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: var(--lm-track-tight);
+    line-height: 1.2;
+    color: var(--lm-ink);
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .btn.mobile-menu-btn {
+    display: none;
+    width: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .btn.mobile-menu-btn:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: transparent;
+    color: var(--ink-1);
   }
   .topbar-actions {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  /* One filled action per bar: everything else is a ghost label+icon */
+  .topbar-actions > .btn:not(.btn-primary) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+  }
+  .topbar-actions > .btn:not(.btn-primary):hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: transparent;
+    color: var(--ink-1);
+  }
+  /* Global footer — calm hairline seam with xLumi link & optional ICP filing */
+  .site-footer {
+    flex-shrink: 0;
+    margin-top: auto;
+    border-top: var(--lm-hairline) solid var(--lm-line);
+    background: color-mix(in oklab, var(--lm-surface) 72%, var(--lm-bg));
+  }
+  .site-footer-inner {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 14px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
+    gap: 8px 16px;
+    font-size: var(--text-xs);
+    color: var(--lm-muted);
+  }
+  .footer-left,
+  .footer-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+  .footer-sep {
+    opacity: 0.4;
+    user-select: none;
+  }
+  .footer-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--lm-muted);
+    text-decoration: none;
+    transition: color var(--lm-dur-1) var(--lm-ease-snappy);
+  }
+  .footer-link:hover {
+    color: var(--lm-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .footer-link .xlumi-icon {
+    width: 14px;
+    height: 14px;
   }
   .user-bar {
     display: inline-flex;
@@ -344,91 +660,139 @@
     align-items: flex-end;
   }
 
-  /* Controls */
+  /* ------------------------------------------------------------------
+     Controls — Lumetry field & control rhythm (hairline · soft shadow ·
+     3px ring · radial pointer spotlight on text fields)
+     ------------------------------------------------------------------ */
   label {
     display: block;
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--ink-2);
     margin-bottom: 6px;
+    letter-spacing: var(--lm-track-snug);
   }
   input[type="text"],
   input[type="password"],
   input[type="number"],
   input[type="search"],
+  input[type="tel"],
+  input:not([type]),
+  textarea,
   select {
     width: 100%;
-    min-height: 40px;
+    min-height: var(--lm-field-h);
     padding: 8px 12px;
-    background: var(--bg-surface);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-md);
+    background-color: var(--lm-surface);
+    border: var(--lm-hairline) solid var(--lm-line-strong);
+    border-radius: var(--lm-radius-md);
     color: var(--ink-1);
     font-family: inherit;
     font-size: var(--text-ui);
-    transition: border-color var(--dur) var(--ease-in-out), box-shadow var(--dur) var(--ease-in-out), background-color var(--dur) var(--ease-in-out);
+    box-shadow: var(--lm-shadow-sm);
+    transition: border-color var(--lm-dur-1) var(--lm-ease-snappy),
+                box-shadow var(--lm-dur-1) var(--lm-ease-snappy),
+                background-color var(--lm-dur-1) var(--lm-ease-snappy);
   }
-  input[type="text"]:hover:not(:focus):not(:disabled),
-  input[type="password"]:hover:not(:focus):not(:disabled),
-  input[type="number"]:hover:not(:focus):not(:disabled),
-  input[type="search"]:hover:not(:focus):not(:disabled),
+  input[type="text"]:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  input[type="password"]:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  input[type="number"]:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  input[type="search"]:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  input[type="tel"]:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  input:not([type]):hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
+  textarea:hover:not(:focus):not(:disabled):not([data-lm-spot="1"]),
   select:hover:not(:focus):not(:disabled) {
-    border-color: var(--ink-3);
+    border-color: var(--lm-muted);
   }
-  input::placeholder {
+  /* Radial pointer spotlight — border-only ring matching Lumetry's Input spotlight.
+     Layer 1 fills padding-box solidly with --lm-surface so the interior never washes;
+     Layer 2 clips the radial accent glow strictly to border-box (the 1px border). */
+  input[data-lm-spot="1"]:not(:disabled):not(:focus):not(:focus-visible),
+  textarea[data-lm-spot="1"]:not(:disabled):not(:focus):not(:focus-visible) {
+    border-color: transparent;
+    background-image:
+      linear-gradient(var(--lm-surface), var(--lm-surface)),
+      radial-gradient(
+        120px circle at var(--lm-spot-x, 50%) var(--lm-spot-y, 50%),
+        var(--lm-accent),
+        var(--lm-line-strong) 78%
+      );
+    background-origin: border-box;
+    background-clip: padding-box, border-box;
+    background-repeat: no-repeat;
+  }
+  input::placeholder, textarea::placeholder {
     color: var(--ink-3);
     opacity: 1;
   }
-  input:focus-visible, select:focus-visible {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+  input:focus-visible, select:focus-visible, textarea:focus-visible {
+    border-color: var(--lm-accent);
+    box-shadow: 0 0 0 3px var(--lm-ring);
     outline: none;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--lm-accent);
   }
   select.compact-select {
     width: auto;
-    min-height: 36px;
+    min-height: 34px;
     padding: 5px 10px;
     font-size: var(--text-sm);
+    border-radius: var(--lm-radius-sm);
   }
 
+  /* Buttons — primary / secondary / ghost / danger hierarchy */
   .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 40px;
-    padding: 8px 15px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--line-strong);
+    min-height: var(--lm-btn-h);
+    padding: 0 14px;
+    border-radius: var(--lm-radius-md);
+    border: var(--lm-hairline) solid var(--lm-line-strong);
     background: var(--bg-surface);
     color: var(--ink-1);
     font-family: inherit;
     font-size: var(--text-ui);
-    font-weight: 550;
-    line-height: 1.2;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: var(--lm-track-snug);
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color var(--dur) var(--ease-in-out), border-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), box-shadow var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    text-decoration: none;
+    box-shadow: var(--lm-shadow-sm);
+    transition: background-color var(--lm-dur-1) var(--lm-ease-snappy),
+                border-color var(--lm-dur-1) var(--lm-ease-snappy),
+                color var(--lm-dur-1) var(--lm-ease-snappy),
+                box-shadow var(--lm-dur-1) var(--lm-ease-snappy),
+                transform var(--lm-dur-instant) var(--lm-ease-out);
   }
   .btn:hover:not(:disabled) {
-    background: var(--bg-subtle);
-    border-color: var(--ink-3);
+    background: var(--lm-surface-hover);
+    border-color: var(--lm-line-strong);
   }
   .btn:active:not(:disabled) {
-    background: var(--bg-muted);
-    transform: scale(0.975);
+    transform: scale(0.985);
+    box-shadow: none;
+  }
+  .btn:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 1px;
+    border-color: var(--lm-accent);
+    box-shadow: 0 0 0 3px var(--lm-ring);
   }
   .btn:disabled {
     opacity: 0.48;
     cursor: not-allowed;
+    box-shadow: none;
   }
   .btn-sm {
-    min-height: 34px;
-    padding: 5px 11px;
+    min-height: var(--lm-btn-h-sm);
+    padding: 0 11px;
     font-size: var(--text-sm);
-  }
-  .xlumi-link {
-    text-decoration: none;
+    border-radius: var(--lm-radius-sm);
   }
   .xlumi-icon {
     width: 14px;
@@ -443,29 +807,36 @@
     background: var(--accent);
     color: var(--accent-ink);
     border-color: transparent;
+    box-shadow: var(--lm-shadow-sm);
   }
   .btn-primary:hover:not(:disabled) {
     background: var(--accent-hover);
     border-color: transparent;
-    box-shadow: 0 2px 8px color-mix(in oklch, var(--accent) 26%, transparent);
+    box-shadow: var(--lm-shadow-md);
   }
   .btn-primary:active:not(:disabled) {
-    filter: brightness(0.95);
+    background: var(--accent-hover);
     box-shadow: none;
+  }
+  .btn-primary:focus-visible {
+    border-color: transparent;
+    box-shadow: 0 0 0 3px var(--lm-ring);
   }
   .btn-danger {
     color: var(--err);
-    border-color: var(--err-line);
-    background: var(--bg-surface);
+    border-color: transparent;
+    background: var(--err-tint);
+    box-shadow: none;
   }
   .btn-danger:hover:not(:disabled) {
-    background: var(--err-tint);
-    border-color: var(--err);
+    background: color-mix(in oklch, var(--err) 14%, var(--bg-surface));
+    border-color: transparent;
   }
   .btn-ghost {
     border-color: transparent;
     background: transparent;
     color: var(--ink-2);
+    box-shadow: none;
   }
   .btn-ghost:hover:not(:disabled) {
     background: var(--bg-subtle);
@@ -480,8 +851,7 @@
     transition: transform var(--dur) var(--ease);
   }
   #btnAutoBack:hover:not(:disabled) .back-arrow { transform: translateX(-3px); }
-  #btnLogin:hover:not(:disabled) .login-arrow,
-  #btnLogout:hover:not(:disabled) .logout-arrow { transform: translateX(2.5px); }
+  #btnLogin:hover:not(:disabled) .login-arrow { transform: translateX(2.5px); }
   #btnExportPaperTxt:hover:not(:disabled) .export-arrow { transform: translateY(1.5px); }
   @keyframes etsCopiedPop {
     0% { transform: scale(0.95); }
@@ -507,9 +877,9 @@
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--line);
+    padding: 10px var(--space-4);
+    border-radius: var(--lm-radius-md);
+    border: var(--lm-hairline) solid var(--line);
     background: var(--bg-subtle);
     font-size: var(--text-ui);
     color: var(--ink-2);
@@ -521,84 +891,221 @@
   .callout-ok { background: var(--ok-tint); border-color: var(--ok-line); color: var(--ok); }
   .callout .icon { margin-top: 3px; }
 
-  /* Login View */
+  /* ------------------------------------------------------------------
+     Gate — architectural entry card on a calm dot-field canvas
+     ------------------------------------------------------------------ */
   .login-shell {
-    max-width: 460px;
-    margin: var(--space-8) auto;
-    padding: 0 var(--space-4);
+    position: relative;
+    box-sizing: border-box;
+    max-width: 452px;
+    min-height: calc(100dvh - var(--lm-topbar-h));
+    margin: 0 auto;
+    padding: 24px var(--space-4) 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  /* Ambient dot field, masked into an ellipse so it reads as architecture,
+     never as a decorative gradient wash. */
+  .login-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: radial-gradient(circle at 1px 1px, var(--lm-dot) 1px, transparent 0);
+    background-size: 22px 22px;
+    /* Inscribed ellipse keeps the field from ever showing a rectangular edge */
+    -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 28%, transparent 100%);
+    mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 28%, transparent 100%);
+    opacity: 0.9;
+  }
+  @media (min-width: 720px) {
+    /* widen past the card only horizontally — vertical bleed would add phantom
+       scroll height below the fold */
+    .login-shell::before { inset: 0 -96px; }
   }
   .sheet {
+    position: relative;
+    z-index: 1;
+    width: 100%;
     background: var(--bg-surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    border: var(--lm-hairline) solid var(--line);
+    border-radius: var(--lm-radius-xl);
     padding: var(--space-6);
+    box-shadow: var(--lm-shadow-lg), var(--lm-shadow-inset-hairline);
+  }
+  .gate-brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-bottom: var(--space-5);
+  }
+  .gate-brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--lm-radius-sm);
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    box-shadow: var(--lm-shadow-sm);
+  }
+  .gate-brand-mark .brand-svg { width: 19px; height: 19px; }
+  .gate-brand-name {
+    display: block;
+    font-family: var(--lm-font-display);
+    font-size: 0.9375rem;
+    font-weight: 650;
+    letter-spacing: var(--lm-track-tight);
+    line-height: 1.2;
+    color: var(--ink-1);
+  }
+  .gate-brand-sub {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--text-xs);
+    line-height: 1.3;
+    color: var(--ink-3);
+    letter-spacing: 0;
   }
   .login-title {
+    position: relative;
     margin: 0 0 var(--space-5);
-    font-size: var(--text-xl);
+    padding-bottom: var(--space-4);
+    font-family: var(--lm-font-display);
+    font-size: 1.3125rem;
     font-weight: 650;
-    letter-spacing: -0.015em;
+    letter-spacing: var(--lm-track-tight);
+    line-height: 1.3;
+    color: var(--ink-1);
+    border-bottom: var(--lm-hairline) solid var(--lm-line);
+  }
+  .login-title::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    width: 34px;
+    height: 2px;
+    border-radius: var(--lm-radius-pill);
+    background: var(--accent);
   }
   .form-stack { display: flex; flex-direction: column; gap: var(--space-4); }
+  .gate-panel { display: flex; flex-direction: column; gap: var(--space-4); }
+  .gate-desc {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: var(--lm-leading-body);
+    color: var(--ink-2);
+  }
+  .gate-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+  .gate-actions .btn {
+    width: 100%;
+    min-height: 42px;
+    font-size: var(--text-ui);
+  }
+  .gate-actions .mono { text-align: center; }
+  .field-hint { font-size: var(--text-xs); line-height: var(--lm-leading-body); color: var(--ink-3); }
 
-  /* Main App Layout */
+  /* ------------------------------------------------------------------
+     Workbench shell — canvas grid, hairline separation between the
+     homework rail and the reading column
+     ------------------------------------------------------------------ */
   .workspace {
-    max-width: 1170px;
+    max-width: 1240px;
     margin: 0 auto;
     padding: 0 20px;
     display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-columns: 292px minmax(0, 1fr);
     gap: 0;
     align-items: stretch;
-    min-height: calc(100vh - 69px);
-    background: var(--bg-surface);
+    min-height: calc(100vh - var(--lm-topbar-h));
+    background: transparent;
   }
 
   /* Left Sidebar */
+  .sidebar-backdrop {
+    display: none;
+  }
+  .sidebar-drawer-head {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: var(--lm-hairline) solid var(--line);
+    margin-bottom: 2px;
+  }
+  .sidebar-drawer-title {
+    font-size: var(--text-ui);
+    font-weight: 600;
+    color: var(--ink-1);
+    letter-spacing: -0.01em;
+  }
+  .sidebar-close-btn {
+    width: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-3);
+  }
+  .sidebar-close-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--ink-1);
+  }
+  .empty-mobile-open-btn {
+    display: none;
+    margin-top: 14px;
+  }
   .sidebar {
-    background: var(--bg-surface);
-    border-right: 1px solid var(--line);
+    background: transparent;
+    border-right: var(--lm-hairline) solid var(--line);
     overflow: visible;
     min-height: 0;
     position: sticky;
-    top: 69px;
-    max-height: calc(100vh - 69px);
+    top: var(--sticky-topbar-h, var(--lm-topbar-h));
+    max-height: calc(100vh - var(--sticky-topbar-h, var(--lm-topbar-h)));
     display: flex;
     flex-direction: column;
-    padding-right: 12px;
+    padding: 10px 16px 10px 0;
   }
   .sidebar-head {
-    padding: 12px 0 8px;
-    background: var(--bg-surface);
+    padding: 2px 0 10px;
+    background: transparent;
     display: flex;
     flex-direction: column;
     gap: 8px;
     flex-shrink: 0;
   }
+  .sidebar-head input {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: var(--text-sm);
+    border-radius: var(--lm-radius-sm);
+  }
   .sidebar-search-row {
     display: block;
   }
+  /* Segmented control with a shared sliding indicator */
   .seg-tabs {
     position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 3px;
+    gap: 2px;
     padding: 3px;
-    border-radius: var(--radius-md);
+    border-radius: var(--lm-radius-md);
     background: var(--bg-subtle);
-  }
-  .seg-glider {
-    position: absolute;
-    top: 3px;
-    left: 0;
-    height: calc(100% - 6px);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-    pointer-events: none;
-    z-index: 0;
-    transition: transform 220ms var(--ease-in-out), width 220ms var(--ease-in-out);
-    will-change: transform, width;
+    border: var(--lm-hairline) solid var(--line);
   }
   .seg-tab {
     position: relative;
@@ -609,25 +1116,21 @@
     gap: 5px;
     min-height: 30px;
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-sm);
     background: transparent;
     color: var(--ink-2);
     font-family: inherit;
     font-size: var(--text-xs);
     font-weight: 550;
+    letter-spacing: var(--lm-track-snug);
     cursor: pointer;
-    transition: background-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    transition: color var(--lm-dur-1) var(--lm-ease-snappy), transform var(--lm-dur-instant) var(--lm-ease-out);
   }
   .seg-tab:hover:not(.on) { color: var(--ink-1); }
-  .seg-tab:active:not(:disabled) { transform: scale(0.975); }
+  .seg-tab:active:not(:disabled) { transform: scale(0.985); }
   .seg-tab.on {
-    background: var(--bg-surface);
-    color: var(--ink-1);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-  }
-  .seg-tabs.has-glider .seg-tab.on {
     background: transparent;
-    box-shadow: none;
+    color: var(--ink-1);
   }
   .filter-btn {
     display: inline-flex;
@@ -635,7 +1138,7 @@
     gap: 5px;
     min-height: 30px;
     padding: 4px 10px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-sm);
     border: none;
     background: var(--bg-subtle);
     color: var(--ink-2);
@@ -643,60 +1146,87 @@
     font-size: var(--text-xs);
     font-weight: 550;
     cursor: pointer;
-    transition: background-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    transition: background-color var(--lm-dur-1) var(--lm-ease-snappy), color var(--lm-dur-1) var(--lm-ease-snappy), transform var(--lm-dur-instant) var(--lm-ease-out);
   }
   .filter-btn:hover { background: var(--bg-muted); color: var(--ink-1); }
-  .filter-btn:active { transform: scale(0.96); }
+  .filter-btn:active { transform: scale(0.985); }
   .filter-btn.on {
     background: var(--accent-tint);
     color: var(--accent);
     font-weight: 600;
   }
+
+  /* Homework list — Lumetry list-item ergonomics */
   .hw-list {
-    padding: 4px 0;
+    padding: 2px 0 12px;
     overflow-y: auto;
     overflow-x: hidden;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     flex: 1;
   }
   .hw-item {
+    position: relative;
     width: 100%;
     text-align: left;
-    padding: 9px 10px;
-    border-radius: var(--radius-md);
-    border: 1px solid transparent;
+    padding: 9px 12px 9px 14px;
+    border-radius: var(--lm-radius-sm);
+    border: var(--lm-hairline) solid transparent;
     background: transparent;
     color: var(--ink-1);
     font-family: inherit;
     cursor: pointer;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    transition: background-color var(--dur) var(--ease-in-out), border-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    gap: 5px;
+    transition: background-color var(--lm-dur-1) var(--lm-ease-snappy),
+                color var(--lm-dur-1) var(--lm-ease-snappy),
+                transform var(--lm-dur-instant) var(--lm-ease-out);
+  }
+  .hw-item::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 50%;
+    width: 2px;
+    height: calc(100% - 16px);
+    border-radius: var(--lm-radius-pill);
+    background: var(--accent);
+    opacity: 0;
+    transform: translateY(-50%) scaleY(0.4);
+    transition: opacity var(--lm-dur-1) var(--lm-ease-out), transform var(--lm-dur-2) var(--lm-ease-out);
   }
   .hw-item:hover {
     background: var(--bg-subtle);
   }
   .hw-item:active {
-    transform: scale(0.988);
+    transform: scale(0.994);
+  }
+  .hw-item:focus-visible {
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 3px var(--lm-ring);
   }
   .hw-item.on {
     background: var(--accent-tint);
-    border-color: var(--accent-line);
-    color: var(--accent);
+    border-color: transparent;
+  }
+  .hw-item.on::before {
+    opacity: 1;
+    transform: translateY(-50%) scaleY(1);
   }
   .hw-item-title {
     font-size: var(--text-sm);
-    font-weight: 600;
-    line-height: 1.35;
+    font-weight: 550;
+    line-height: 1.45;
+    letter-spacing: var(--lm-track-snug);
     color: var(--ink-1);
     overflow-wrap: anywhere;
   }
   .hw-item.on .hw-item-title {
-    color: var(--accent);
+    color: var(--ink-1);
+    font-weight: 650;
   }
   .hw-item-meta {
     display: flex;
@@ -706,6 +1236,7 @@
     flex-wrap: wrap;
     font-size: var(--text-xs);
     color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
   }
 
   /* Main Column */
@@ -713,27 +1244,29 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 0 0 24px 20px;
+    gap: 0;
+    padding: 0 0 48px 24px;
   }
 
-  /* Compact Unified Homework Header Bar */
+  /* Unified homework header — one calm block; it scrolls away and leaves the
+     tab rail as the only sticky workbench band. */
   .hw-bar {
-    padding: 14px 0 12px;
-    border-bottom: 1px solid var(--line);
+    padding: 20px 0 14px;
+    border-bottom: var(--lm-hairline) solid var(--line);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
-    gap: 12px;
-    background: var(--bg-surface);
+    gap: 14px;
+    background: transparent;
   }
   .hw-title {
     margin: 0;
-    font-size: var(--text-xl);
-    font-weight: 750;
+    font-family: var(--lm-font-display);
+    font-size: 1.3125rem;
+    font-weight: 650;
     color: var(--ink-1);
-    letter-spacing: -0.02em;
-    line-height: 1.3;
+    letter-spacing: var(--lm-track-tight);
+    line-height: 1.28;
     overflow-wrap: anywhere;
   }
   .hw-summary-meta {
@@ -741,10 +1274,13 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    margin-top: 6px;
+    margin-top: 7px;
     font-size: var(--text-sm);
-    color: var(--ink-2);
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
   }
+  .hw-summary-meta strong { color: var(--ink-1); font-weight: 600; }
+  .hw-summary-meta > span[aria-hidden="true"] { opacity: 0.5; }
   .hw-actions {
     display: flex;
     align-items: center;
@@ -757,7 +1293,7 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-3);
     padding-bottom: 12px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--lm-hairline) solid var(--line);
   }
   .metric-cell {
     display: flex;
@@ -778,23 +1314,24 @@
 
   /* Auto-Complete Entry Button Hint */
   .btn-auto-entry {
-    border-color: var(--accent-line);
+    border-color: transparent;
     background: var(--accent-tint);
     color: var(--accent);
     gap: 7px;
+    box-shadow: none;
   }
   .btn-auto-entry:hover:not(:disabled) {
     background: color-mix(in oklch, var(--accent) 14%, var(--bg-surface));
-    border-color: var(--accent);
+    border-color: transparent;
     color: var(--accent-hover);
   }
   .btn-entry-tag {
     display: inline-flex;
     align-items: center;
     padding: 1px 6px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-xs);
     background: color-mix(in oklch, var(--accent) 12%, var(--bg-surface));
-    border: 1px solid var(--accent-line);
+    border: var(--lm-hairline) solid var(--accent-line);
     font-size: 11px;
     font-weight: 600;
     line-height: 1.35;
@@ -855,8 +1392,8 @@
   }
   .auto-page-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr) 392px;
+    gap: 18px;
     align-items: start;
   }
   .auto-page-main {
@@ -894,10 +1431,11 @@
     position: relative;
     display: inline-grid;
     grid-template-columns: auto auto;
-    gap: 3px;
+    gap: 2px;
     padding: 3px;
-    border-radius: var(--radius-md);
+    border-radius: var(--lm-radius-md);
     background: var(--bg-subtle);
+    border: var(--lm-hairline) solid var(--line);
   }
   .auto-mode-tab {
     position: relative;
@@ -905,32 +1443,45 @@
     min-height: 32px;
     padding: 4px 12px;
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-sm);
     background: transparent;
     color: var(--ink-2);
     font-family: inherit;
     font-size: var(--text-sm);
     font-weight: 550;
     cursor: pointer;
-    transition: background-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    transition: color var(--lm-dur-1) var(--lm-ease-snappy), transform var(--lm-dur-instant) var(--lm-ease-out);
   }
   .auto-mode-tab:hover:not(.on) { color: var(--ink-1); }
-  .auto-mode-tab:active:not(:disabled) { transform: scale(0.975); }
+  .auto-mode-tab:active:not(:disabled) { transform: scale(0.985); }
   .auto-mode-tab.on {
-    background: var(--bg-surface);
+    background: transparent;
     color: var(--accent);
     font-weight: 650;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-  }
-  .auto-mode-tabs.has-glider .auto-mode-tab.on {
-    background: transparent;
     box-shadow: none;
+  }
+  .ratio-head-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .ratio-head-row label {
+    margin-bottom: 0;
+  }
+  .ratio-est-chip {
+    font-size: var(--text-sm);
+    color: var(--accent);
+    white-space: nowrap;
   }
   .ratio-controls {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     flex-wrap: wrap;
+    max-width: 440px;
   }
   .ratio-controls input[type="range"],
   .sec-slider {
@@ -942,6 +1493,9 @@
     background: transparent;
     appearance: none;
     -webkit-appearance: none;
+  }
+  .sec-slider {
+    max-width: 360px;
   }
   .ratio-controls input[type="range"]::-webkit-slider-runnable-track,
   .sec-slider::-webkit-slider-runnable-track {
@@ -965,7 +1519,7 @@
     border-radius: 50%;
     background: var(--accent);
     border: 2px solid var(--bg-surface);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
+    box-shadow: var(--lm-shadow-sm);
     transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease-in-out), background-color var(--dur) var(--ease-in-out);
   }
   .ratio-controls input[type="range"]:hover::-webkit-slider-thumb,
@@ -997,13 +1551,14 @@
     border-radius: 50%;
     background: var(--accent);
     border: 2px solid var(--bg-surface);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
+    box-shadow: var(--lm-shadow-sm);
     transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease-in-out);
   }
   .ratio-number {
     width: 82px !important;
     text-align: right;
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .preset-row {
     display: flex;
@@ -1021,6 +1576,7 @@
     font-family: inherit;
     font-size: var(--text-xs);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     transition: background-color var(--dur) var(--ease-in-out), border-color var(--dur) var(--ease-in-out), color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
   }
@@ -1087,32 +1643,30 @@
     margin-top: 4px;
     font-size: var(--text-xs);
     color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
   }
   .sec-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
+    padding: 1px 6px;
+    border-radius: var(--lm-radius-xs);
     font-size: 11px;
-    font-weight: 600;
-    border: 1px solid var(--line);
-    background: var(--bg-subtle);
-    color: var(--ink-2);
+    font-weight: 550;
+    border: none;
+    background: var(--lm-bg-subtle);
+    color: var(--lm-ink-secondary);
   }
   .sec-badge.is-obj {
-    background: var(--accent-tint);
-    border-color: var(--accent-line);
-    color: var(--accent);
+    background: var(--lm-accent-soft);
+    color: var(--lm-accent);
   }
   .sec-badge.is-oral {
-    background: var(--ok-tint);
-    border-color: var(--ok-line);
-    color: var(--ok);
+    background: var(--lm-success-soft);
+    color: var(--lm-success);
   }
   .sec-badge.is-mixed {
-    background: var(--warn-tint);
-    border-color: var(--warn-line);
-    color: var(--warn);
+    background: var(--lm-warning-soft);
+    color: var(--lm-warning);
   }
   .sec-controls {
     display: flex;
@@ -1162,6 +1716,7 @@
     padding: 5px 10px !important;
     text-align: right;
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .auto-summary-card {
     position: sticky;
@@ -1223,28 +1778,79 @@
   .check-label {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     margin: 0;
     font-size: var(--text-ui);
     color: var(--ink-1);
     cursor: pointer;
     transition: color var(--dur) var(--ease-in-out);
   }
-  .check-label input[type="checkbox"] {
-    width: 17px;
-    height: 17px;
+  /* Bare checkboxes keep native semantics where no switch shell is present */
+  .check-label input[type="checkbox"]:not(.lm-switch-input) {
+    width: 16px;
+    height: 16px;
     accent-color: var(--accent);
     cursor: pointer;
-    transition: transform var(--dur-fast) var(--ease-spring);
   }
-  .check-label:active input[type="checkbox"] {
-    transform: scale(0.88);
+  /* ---- Lumetry pill switch -------------------------------------------
+     The literal <input type="checkbox"> stays in place (same id, same
+     .checked semantics); the track + thumb are decorative siblings, so no
+     existing listener or DOM lookup changes. */
+  .lm-switch {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    width: 38px;
+    height: 22px;
   }
+  .lm-switch input[type="checkbox"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
+  .lm-switch-track {
+    position: relative;
+    display: block;
+    width: 38px;
+    height: 22px;
+    border-radius: var(--lm-radius-pill);
+    background: var(--lm-line-strong);
+    transition: background-color var(--lm-dur-1) var(--lm-ease-in-out),
+                box-shadow var(--lm-dur-1) var(--lm-ease-in-out);
+  }
+  .lm-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--lm-radius-pill);
+    background: var(--lm-surface);
+    box-shadow: var(--lm-shadow-sm);
+    transition: transform var(--lm-dur-1) var(--lm-ease-snappy), background-color var(--lm-dur-1) var(--lm-ease-in-out);
+  }
+  .lm-switch input:checked + .lm-switch-track { background: var(--lm-accent); }
+  .lm-switch input:checked + .lm-switch-track .lm-switch-thumb {
+    transform: translateX(16px);
+    background: var(--lm-accent-ink);
+  }
+  .lm-switch input:focus-visible + .lm-switch-track { box-shadow: 0 0 0 3px var(--lm-ring); }
+  .lm-switch input:disabled + .lm-switch-track { opacity: 0.5; }
+  .lm-switch input:disabled { cursor: not-allowed; }
+  .check-label:has(.lm-switch input:checked) > span:last-child { color: var(--ink-1); }
 
   /* Single-Task Live Progress Banner */
   .task-banner {
     background: var(--bg-subtle);
-    border-bottom: 1px solid var(--line);
+    border: var(--lm-hairline) solid var(--line);
+    border-radius: var(--lm-radius-md);
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
@@ -1292,7 +1898,7 @@
   .progress-track {
     width: 100%;
     height: 6px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-pill);
     background: var(--bg-muted);
     overflow: hidden;
   }
@@ -1307,12 +1913,12 @@
     background-image: linear-gradient(
       90deg,
       transparent 0%,
-      color-mix(in srgb, #fff 26%, transparent) 50%,
+      var(--lm-sheen) 50%,
       transparent 100%
     );
     background-size: 200% 100%;
     animation: etsProgressSheen 1.8s linear infinite;
-    transition: width 220ms var(--ease), background-color 220ms var(--ease-in-out);
+    transition: width var(--lm-dur-2) var(--ease), background-color var(--lm-dur-2) var(--ease-in-out);
   }
   .progress-fill.is-done,
   .progress-fill.is-error,
@@ -1339,17 +1945,17 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 8px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    border: 1px solid var(--line);
+    padding: 2px 7px;
+    border-radius: var(--lm-radius-xs);
+    background: var(--lm-bg-subtle);
+    border: none;
     font-size: 11px;
-    color: var(--ink-2);
+    color: var(--lm-ink-secondary);
+    font-variant-numeric: tabular-nums;
   }
   .task-detail-pill.is-accent {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
-    background: color-mix(in srgb, var(--accent) 6%, var(--bg-surface));
+    color: var(--lm-accent);
+    background: var(--lm-accent-soft);
   }
   .task-lanes {
     display: flex;
@@ -1395,7 +2001,7 @@
   .task-lane-track {
     width: 100%;
     height: 5px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--lm-radius-pill);
     background: var(--bg-muted);
     overflow: hidden;
   }
@@ -1403,16 +2009,17 @@
     height: 100%;
     width: 0%;
     background: var(--accent);
-    transition: width 220ms var(--ease), background-color 220ms var(--ease-in-out);
+    transition: width var(--lm-dur-2) var(--ease), background-color var(--lm-dur-2) var(--ease-in-out);
   }
-  .task-lane-fill.is-done { background: var(--ok, #16a34a); }
-  .task-lane-fill.is-error { background: var(--err, #dc2626); }
-  .task-lane-fill.is-stopped { background: var(--warn, #d97706); }
+  .task-lane-fill.is-done { background: var(--lm-success); }
+  .task-lane-fill.is-error { background: var(--lm-danger); }
+  .task-lane-fill.is-stopped { background: var(--lm-warning); }
   .task-lane-pct {
     text-align: right;
     font-size: 11px;
     font-weight: 600;
     color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
   }
 
   /* Header Sync Split Button & Progress Popover */
@@ -1424,6 +2031,41 @@
   .split-btn {
     display: inline-flex;
     align-items: stretch;
+    border-radius: var(--lm-radius-sm);
+    box-shadow: var(--lm-shadow-sm);
+    transition: transform var(--lm-dur-instant) var(--lm-ease-out),
+                box-shadow var(--lm-dur-1) var(--lm-ease-snappy),
+                filter var(--lm-dur-1) var(--lm-ease-snappy);
+  }
+  .split-btn > .btn,
+  .split-btn > .btn:hover:not(:disabled),
+  .split-btn > .btn:active:not(:disabled) {
+    box-shadow: none;
+  }
+  .split-btn > .btn:active:not(:disabled) {
+    transform: none;
+  }
+  .split-btn:has(> .btn:not(:disabled):hover) {
+    box-shadow: var(--lm-shadow-md);
+  }
+  .split-btn:has(> .btn:not(:disabled):hover) > .btn:not(:hover) {
+    background: color-mix(in oklch, var(--accent-hover) 55%, var(--accent));
+  }
+  .split-btn:has(> .btn:not(:disabled):active) {
+    transform: scale(0.975);
+    box-shadow: none;
+  }
+  .split-btn:has(> .btn:not(:disabled):active) > .btn,
+  .split-btn:has(> .btn:not(:disabled):active) > .btn:not(:hover) {
+    background: var(--accent-hover);
+  }
+  html[data-motion="off"] .split-btn:has(> .btn:not(:disabled):active) {
+    transform: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .split-btn:has(> .btn:not(:disabled):active) {
+      transform: none;
+    }
   }
   .split-main {
     position: relative;
@@ -1439,7 +2081,7 @@
     inset: 0 auto 0 0;
     width: var(--sync-pct, 0%);
     background: var(--sync-progress-bg);
-    transition: width 220ms var(--ease);
+    transition: width var(--lm-dur-2) var(--ease);
     pointer-events: none;
     z-index: 0;
   }
@@ -1467,7 +2109,7 @@
   .split-chevron {
     width: 14px;
     height: 14px;
-    transition: transform 220ms var(--ease-in-out);
+    transition: transform var(--lm-dur-2) var(--ease-in-out);
   }
   .split-toggle[aria-expanded="true"] .split-chevron {
     transform: rotate(180deg);
@@ -1508,9 +2150,9 @@
     display: flex;
     flex-direction: column;
     background: var(--bg-surface);
-    border: 1px solid var(--line-strong);
+    border: var(--lm-hairline) solid var(--line-strong);
     border-radius: var(--radius-lg);
-    box-shadow: 0 12px 32px color-mix(in srgb, #000 14%, transparent);
+    box-shadow: var(--lm-shadow-md);
     z-index: var(--z-dropdown);
     overflow: hidden;
     transform-origin: top right;
@@ -1523,7 +2165,7 @@
     pointer-events: none;
   }
   :root[data-theme="dark"] .task-popover {
-    box-shadow: 0 14px 36px color-mix(in srgb, #000 45%, transparent);
+    box-shadow: var(--lm-shadow-lg);
   }
   .task-popover-head {
     display: flex;
@@ -1638,6 +2280,7 @@
     color: var(--ink-2);
     min-width: 34px;
     text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .progress-fill.is-done { background: var(--ok); }
   .progress-fill.is-error { background: var(--err); }
@@ -1680,7 +2323,10 @@
     border-top: 1px dashed var(--line);
   }
 
-  /* Non-Destructive Workspace Tabs */
+  /* ------------------------------------------------------------------
+     Workbench chrome — the homework header scrolls away; the tab rail is
+     the single sticky band under the topbar (two tiers total, never three).
+     ------------------------------------------------------------------ */
   .workbench-sheet {
     padding: 0;
     border: none;
@@ -1688,96 +2334,128 @@
     background: transparent;
   }
   .hw-sticky-head {
-    position: sticky;
-    top: var(--sticky-topbar-h, 69px);
-    z-index: 9;
-    background: var(--bg-surface);
+    position: static;
+    z-index: auto;
+    background: transparent;
   }
   .tab-bar {
+    position: sticky;
+    top: var(--sticky-topbar-h, var(--lm-topbar-h));
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     padding: 0;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg-surface);
+    border-bottom: var(--lm-hairline) solid var(--line);
+    /* Fully opaque rail: paper text must never ghost through the pinned band */
+    background: var(--lm-surface);
+    box-shadow: var(--lm-shadow-inset-hairline);
     flex-wrap: wrap;
   }
   .tab-list {
     position: relative;
     display: flex;
-    gap: var(--space-1);
+    gap: 0;
     overflow-x: auto;
-  }
-  .tab-glider {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 2px 2px 0 0;
-    pointer-events: none;
-    transition: transform 240ms var(--ease-in-out), width 240ms var(--ease-in-out);
-    will-change: transform, width;
+    overflow-y: hidden;
   }
   .tab-btn {
     position: relative;
-    min-height: 40px;
-    padding: 8px 12px;
+    min-height: 46px;
+    padding: 0 2px;
+    margin-right: 20px;
     border: none;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--ink-3);
     font-family: inherit;
     font-size: var(--text-ui);
-    font-weight: 550;
+    font-weight: 500;
+    letter-spacing: var(--lm-track-snug);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     white-space: nowrap;
-    transition: color var(--dur) var(--ease-in-out), transform var(--dur-fast) var(--ease);
+    transition: color var(--lm-dur-1) var(--lm-ease-snappy), transform var(--lm-dur-instant) var(--lm-ease-out);
   }
-  .tab-btn:hover { color: var(--ink-1); }
-  .tab-btn:active { transform: scale(0.975); }
-  .tab-btn.on { color: var(--accent); font-weight: 600; }
-  .tab-btn.on::after {
-    content: "";
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 2px 2px 0 0;
+  .tab-btn:last-child { margin-right: 0; }
+  .tab-btn:hover { color: var(--ink-2); }
+  .tab-btn:active { transform: scale(0.985); }
+  .tab-btn:focus-visible {
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 3px var(--lm-ring);
+    border-radius: var(--lm-radius-sm);
   }
-  .tab-list.has-glider .tab-btn.on::after {
-    display: none;
-  }
+  .tab-btn.on { color: var(--ink-1); font-weight: 600; }
+  .tab-btn.on::after { content: none; }
+  .tab-btn .icon { width: 15px; height: 15px; opacity: 0.9; }
   .tab-meta {
     font-size: var(--text-xs);
-    color: var(--ink-2);
-    font-weight: 600;
+    color: var(--ink-3);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
-  .tab-btn.on .tab-meta { color: var(--accent); }
+  .tab-btn.on .tab-meta { color: var(--accent); font-weight: 600; }
   .tab-panel {
-    padding: 14px 0;
+    padding: 16px 0;
   }
   #panelPaper {
     padding-top: 0;
   }
 
-  /* Reader Toolbar */
-  .reader-bar {
-    position: sticky;
-    top: var(--sticky-reader-top, 180px);
-    z-index: 8;
+  /* ------------------------------------------------------------------
+     Shared sliding tab indicator (segmented · underline · section rail)
+     Geometry is written by script as left + width, so a tab swap glides on
+     one curve: --lm-dur-2 · --lm-ease-out.
+     ------------------------------------------------------------------ */
+  .lm-tabs-indicator {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 0;
+    pointer-events: none;
+    will-change: left, width;
+    transition: left var(--lm-dur-2) var(--lm-ease-out),
+                width var(--lm-dur-2) var(--lm-ease-out),
+                top var(--lm-dur-2) var(--lm-ease-out),
+                height var(--lm-dur-2) var(--lm-ease-out);
+  }
+  .lm-tabs-indicator[data-variant="seg"] {
+    top: 3px;
+    height: calc(100% - 6px);
+    border-radius: var(--lm-radius-sm);
     background: var(--bg-surface);
+    box-shadow: var(--lm-shadow-sm);
+  }
+  .lm-tabs-indicator[data-variant="tab"],
+  .lm-tabs-indicator[data-variant="rail"] {
+    bottom: -1px;
+    top: auto;
+    height: 2px;
+    border-radius: var(--lm-radius-pill);
+    background: var(--accent);
+  }
+  .lm-tabs-indicator[data-variant="rail"] {
+    background: var(--accent);
+  }
+
+  /* Reader toolbar (scrolls away) + sticky multi-row section jump pills */
+  .reader-bar {
+    position: static;
+    z-index: auto;
+    background: transparent;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     padding: 12px 0 10px;
     margin-bottom: 10px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--lm-hairline) solid var(--line);
+  }
+  .reader-bar:has(+ .section-pills) {
+    margin-bottom: 0;
+    padding-bottom: 6px;
+    border-bottom-color: transparent;
   }
   .reader-toolbar {
     display: flex;
@@ -1787,11 +2465,12 @@
     flex-wrap: wrap;
   }
   .reader-search {
-    width: 240px;
+    width: 260px;
     max-width: 100%;
     min-height: 34px !important;
     padding: 5px 10px !important;
     font-size: var(--text-sm) !important;
+    border-radius: var(--lm-radius-sm);
   }
   .reader-controls {
     display: flex;
@@ -1800,43 +2479,75 @@
     flex-wrap: wrap;
   }
   .section-pills {
+    position: sticky;
+    top: calc(var(--sticky-topbar-h, var(--lm-topbar-h)) + var(--sticky-tabs-h, 0px));
+    z-index: calc(var(--lm-z-sticky) - 2);
     display: flex;
-    gap: 5px;
     flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 18px;
+    padding: 4px 0;
+    margin-bottom: 10px;
+    background: var(--lm-surface);
+    border-bottom: var(--lm-hairline) solid var(--line);
   }
   .section-pills .filter-btn {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     justify-content: center;
     white-space: nowrap;
-    min-height: 24px;
-    padding: 2px 8px;
-    gap: 4px;
-    font-size: 11px;
+    min-height: 32px;
+    padding: 4px 2px;
+    gap: 5px;
+    border: none;
+    border-radius: 0;
+    font-size: var(--text-sm);
     line-height: 1.3;
+    font-weight: 500;
+    letter-spacing: var(--lm-track-snug);
+    background: transparent;
+    color: var(--lm-muted);
+    box-shadow: inset 0 -2px 0 transparent;
+    transition: color var(--lm-dur-1) var(--lm-ease-snappy),
+                box-shadow var(--lm-dur-2) var(--lm-ease-out);
   }
+  .section-pills .filter-btn:hover {
+    background: transparent;
+    color: var(--lm-ink-secondary);
+  }
+  .section-pills .filter-btn.on {
+    background: transparent;
+    color: var(--accent);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .section-pills .filter-btn:active { transform: none; }
   .section-pills .filter-btn .icon {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
+    opacity: 0.78;
+  }
+  .section-pills .filter-btn.on .icon {
+    opacity: 1;
   }
 
   /* Exam Sections & Questions (Borderless Editorial Flow) */
   .exam-section + .exam-section {
-    margin-top: 24px;
-    padding-top: 22px;
-    border-top: 1px solid var(--line-strong);
+    margin-top: 22px;
+    padding-top: 20px;
+    border-top: var(--lm-hairline) solid var(--lm-line);
   }
   .exam-section-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    margin-bottom: 12px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
-    background: var(--accent-tint);
-    border-left: 4px solid var(--accent);
+    margin-bottom: 10px;
+    padding: 0 0 9px;
+    border-radius: 0;
+    background: transparent;
+    border-bottom: var(--lm-hairline) solid var(--lm-line);
     flex-wrap: wrap;
-    transition: background-color 260ms var(--ease-in-out), box-shadow 260ms var(--ease-in-out);
+    transition: box-shadow var(--lm-dur-2) var(--lm-ease-in-out);
   }
   @keyframes etsJumpPulse {
     0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--accent) 0%, transparent); }
@@ -1848,16 +2559,64 @@
   }
   tr.is-jump-highlight td {
     background: color-mix(in oklch, var(--accent-tint) 65%, transparent);
-    transition: background-color 400ms var(--ease-in-out);
+    transition: background-color var(--lm-dur-4) var(--ease-in-out);
   }
   .exam-section-title {
     margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--lm-font-display);
     font-size: 1.0625rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-weight: 650;
+    letter-spacing: var(--lm-track-tight);
     line-height: 1.35;
     color: var(--accent);
   }
+  .exam-section-title .icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+  /* Collapse toggle: symmetric 0fr ⇄ 1fr fold + chevron rotation */
+  .sec-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 0 8px;
+    margin-left: auto;
+    border: none;
+    border-radius: var(--lm-radius-sm);
+    background: transparent;
+    color: var(--ink-3);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color var(--lm-dur-1) var(--lm-ease-snappy), color var(--lm-dur-1) var(--lm-ease-snappy);
+  }
+  .sec-toggle:hover { background: var(--lm-bg-subtle); color: var(--ink-2); }
+  .sec-toggle:focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 3px var(--lm-ring); }
+  .sec-toggle .sec-chevron {
+    width: 13px;
+    height: 13px;
+    transition: transform var(--lm-dur-2) var(--lm-ease-in-out);
+  }
+  .exam-section.is-collapsed .sec-toggle .sec-chevron { transform: rotate(-90deg); }
+  .sec-collapse {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--lm-dur-2) var(--lm-ease-in-out);
+  }
+  .sec-collapse > .q-list {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .exam-section.is-collapsed .sec-collapse { grid-template-rows: 0fr; }
+  .exam-section.is-collapsed .exam-section-head { margin-bottom: 0; border-bottom-color: transparent; }
   .q-list {
     display: flex;
     flex-direction: column;
@@ -1886,16 +2645,15 @@
   .q-num {
     display: inline-flex;
     align-items: baseline;
-    padding: 0 0 0 8px;
+    padding: 0;
     background: transparent;
     border: none;
-    border-left: 3px solid var(--accent);
     border-radius: 0;
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-size: 1.0625rem;
     font-weight: 800;
-    letter-spacing: -0.02em;
+    letter-spacing: var(--lm-track-tight);
     line-height: 1.15;
     color: var(--accent);
   }
@@ -1914,8 +2672,9 @@
     color: var(--ok);
   }
   .q-stem {
-    font-size: 0.96875rem;
-    line-height: 1.62;
+    font-size: var(--lm-text-body);
+    line-height: var(--lm-leading-reading);
+    max-width: var(--lm-measure-reading);
     color: var(--ink-1);
     white-space: pre-line;
     overflow-wrap: anywhere;
@@ -1948,13 +2707,12 @@
   }
   .q-answer-box {
     padding: 8px 12px;
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    border-radius: var(--radius-sm);
     background: var(--bg-subtle);
-    border: none;
-    border-left: 3px solid var(--ok);
+    border: var(--lm-hairline) solid var(--line);
     color: var(--ink-1);
     font-size: var(--text-ui);
-    line-height: 1.55;
+    line-height: var(--lm-leading-body);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1994,7 +2752,7 @@
   }
   .ans-fold summary::-webkit-details-marker { display: none; }
   .ans-fold .fold-icon {
-    transition: transform 220ms var(--ease-in-out);
+    transition: transform var(--lm-dur-2) var(--ease-in-out);
   }
   .ans-fold[open]:not(.is-closing) .fold-icon {
     transform: rotate(90deg);
@@ -2159,10 +2917,11 @@
     color: var(--ink-2);
   }
   .empty-icon {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-lg);
+    width: 42px;
+    height: 42px;
+    border-radius: var(--lm-radius-md);
     background: var(--bg-subtle);
+    border: var(--lm-hairline) solid var(--line);
     color: var(--ink-2);
     display: grid;
     place-items: center;
@@ -2173,63 +2932,68 @@
     font-weight: 600;
     color: var(--ink-1);
   }
+  .empty-title-sm {
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
 
-  /* Native Confirmation Dialog */
-  @keyframes etsDialogIn {
-    from {
-      opacity: 0;
-      transform: translateY(10px) scale(0.965);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
+  /* ------------------------------------------------------------------
+     Dialogs — crisp scaled modal on desktop, Lumetry bottom sheet on ≤640px
+     ------------------------------------------------------------------ */
+  @keyframes lmDialogIn {
+    from { opacity: 0; transform: scale(0.97); }
+    to { opacity: 1; transform: scale(1); }
   }
-  @keyframes etsDialogOut {
-    from {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: translateY(10px) scale(0.965);
-    }
+  @keyframes lmDialogOut {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.97); }
   }
-  @keyframes etsBackdropIn {
-    from { background: rgba(15, 23, 42, 0); }
-    to { background: rgba(15, 23, 42, 0.45); }
+  @keyframes lmSheetIn {
+    from { opacity: 0; transform: translateY(100%); }
+    to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes etsBackdropOut {
-    from { background: rgba(15, 23, 42, 0.45); }
-    to { background: rgba(15, 23, 42, 0); }
+  @keyframes lmSheetOut {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(100%); }
+  }
+  @keyframes lmScrimIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes lmScrimOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
   }
   dialog.modal {
     margin: auto;
     padding: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-lg);
-    background: var(--bg-surface);
+    border: var(--lm-hairline) solid var(--line-strong);
+    border-radius: var(--lm-radius-lg);
+    background: var(--lm-popover);
     color: var(--ink-1);
-    width: min(480px, calc(100vw - 32px));
-    max-height: calc(100dvh - 32px);
+    width: min(472px, calc(100vw - 32px));
+    max-height: calc(100dvh - 48px);
     overflow-y: auto;
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+    overscroll-behavior: contain;
+    box-shadow: var(--lm-shadow-lg), var(--lm-shadow-inset-hairline);
   }
   dialog.modal::backdrop {
-    background: rgba(15, 23, 42, 0.45);
+    background: var(--lm-scrim);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
   }
   dialog.modal[open]:not(.is-closing) {
-    animation: etsDialogIn 220ms var(--ease) both;
+    animation: lmDialogIn var(--lm-dur-2) var(--lm-ease-out) both;
   }
   dialog.modal[open]:not(.is-closing)::backdrop {
-    animation: etsBackdropIn 220ms var(--ease-in-out) both;
+    animation: lmScrimIn var(--lm-dur-2) var(--lm-ease-out) both;
   }
   dialog.modal.is-closing {
-    animation: etsDialogOut 170ms var(--ease-in) both;
+    animation: lmDialogOut var(--lm-dur-1) var(--lm-ease-in-out) both;
     pointer-events: none;
   }
   dialog.modal.is-closing::backdrop {
-    animation: etsBackdropOut 170ms var(--ease-in) both;
+    animation: lmScrimOut var(--lm-dur-1) var(--lm-ease-in-out) both;
   }
   .modal-body {
     padding: var(--space-6);
@@ -2239,8 +3003,10 @@
   }
   .modal-title {
     margin: 0;
+    font-family: var(--lm-font-display);
     font-size: var(--text-lg);
     font-weight: 650;
+    letter-spacing: var(--lm-track-tight);
     color: var(--ink-1);
     display: flex;
     align-items: center;
@@ -2254,9 +3020,9 @@
   }
   .modal-summary {
     padding: var(--space-3) var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--bg-subtle);
-    border: 1px solid var(--line);
+    border-radius: var(--lm-radius-md);
+    background: var(--lm-bg-subtle);
+    border: var(--lm-hairline) solid var(--line);
     font-size: var(--text-sm);
     display: flex;
     flex-direction: column;
@@ -2267,35 +3033,146 @@
     justify-content: space-between;
     gap: var(--space-3);
   }
+  .settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .settings-close-btn {
+    width: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-3);
+  }
+  .settings-close-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--ink-1);
+  }
+  .settings-card {
+    padding: 14px 16px;
+    border-radius: var(--lm-radius-md);
+    background: var(--lm-bg-subtle);
+    border: var(--lm-hairline) solid var(--lm-line);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .settings-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .settings-eyebrow {
+    font-size: var(--text-xs);
+    font-weight: 550;
+    color: var(--ink-3);
+    letter-spacing: 0.01em;
+  }
+  .settings-value {
+    margin-top: 3px;
+    font-size: var(--text-ui);
+    font-weight: 600;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+  }
+  .settings-sub {
+    margin-top: 2px;
+    font-size: var(--text-xs);
+    color: var(--ink-3);
+    line-height: 1.5;
+  }
+  .settings-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .settings-divider {
+    height: var(--lm-hairline);
+    background: var(--lm-line);
+  }
   .modal-foot {
     padding: var(--space-3) var(--space-6);
-    border-top: 1px solid var(--line);
-    background: var(--bg-subtle);
+    border-top: var(--lm-hairline) solid var(--line);
+    background: var(--lm-bg-subtle);
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
   }
+  .modal-foot.settings-foot {
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .settings-foot .btn-danger-ghost {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--err);
+  }
+  .settings-foot .btn-danger-ghost:hover:not(:disabled) {
+    background: var(--err-tint);
+    border-color: var(--err-line);
+    color: var(--err);
+  }
+  .settings-foot .btn-danger-ghost:hover:not(:disabled) .logout-arrow {
+    transform: translateX(2px);
+  }
 
-  /* Toast */
-  @keyframes etsToastIn {
-    from {
-      opacity: 0;
-      transform: translateX(18px) scale(0.96);
+  /* Mobile: dock the same dialog as a bottom sheet with a drag indicator */
+  @media (max-width: 640px) {
+    dialog.modal {
+      width: 100%;
+      max-width: none;
+      margin: auto 0 0;
+      max-height: 88dvh;
+      border-radius: var(--lm-radius-xl) var(--lm-radius-xl) 0 0;
+      border-width: var(--lm-hairline) 0 0;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
     }
-    to {
-      opacity: 1;
-      transform: translateX(0) scale(1);
+    dialog.modal::before {
+      content: "";
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: block;
+      width: 40px;
+      height: 4px;
+      margin: 10px auto 0;
+      border-radius: var(--lm-radius-pill);
+      background: var(--line-strong);
+    }
+    dialog.modal[open]:not(.is-closing) {
+      animation: lmSheetIn var(--lm-dur-3) var(--lm-ease-out) both;
+    }
+    dialog.modal.is-closing {
+      animation: lmSheetOut var(--lm-dur-1) var(--lm-ease-in-out) both;
+    }
+    .modal-body { padding: var(--space-5) var(--space-4) var(--space-4); }
+    .modal-foot {
+      padding: var(--space-3) var(--space-4);
+      flex-wrap: wrap;
     }
   }
-  @keyframes etsToastOut {
-    from {
-      opacity: 1;
-      transform: translateX(0) scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: translateX(18px) scale(0.96);
-    }
+
+  /* ------------------------------------------------------------------
+     Toast — floating popover, semantic leading icon, directional slide
+     ------------------------------------------------------------------ */
+  @keyframes lmToastIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes lmToastOut {
+    from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(6px) scale(0.98); }
   }
   .toast-box {
     position: fixed;
@@ -2304,29 +3181,56 @@
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    align-items: flex-end;
+    gap: 10px;
     pointer-events: none;
   }
   .toast {
     pointer-events: auto;
-    padding: 10px 14px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--line-strong);
-    background: var(--bg-surface);
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 10px;
+    max-width: min(420px, calc(100vw - 32px));
+    padding: 11px 14px;
+    border-radius: var(--lm-radius-md);
+    border: var(--lm-hairline) solid var(--line);
+    background: var(--lm-popover);
     color: var(--ink-1);
     font-size: var(--text-sm);
     font-weight: 500;
-    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.10);
+    line-height: 1.5;
+    box-shadow: var(--lm-shadow-md), var(--lm-shadow-inset-hairline);
     cursor: pointer;
-    animation: etsToastIn 220ms var(--ease) both;
+    animation: lmToastIn var(--lm-dur-2) var(--lm-ease-out) both;
   }
   .toast.is-leaving {
-    animation: etsToastOut 175ms var(--ease-in) both;
+    animation: lmToastOut var(--lm-dur-1) var(--lm-ease-in-out) both;
     pointer-events: none;
   }
-  .toast.ok { border-color: var(--ok-line); background: var(--ok-tint); color: var(--ok); }
-  .toast.err { border-color: var(--err-line); background: var(--err-tint); color: var(--err); }
-  .toast.warn { border-color: var(--warn-line); background: var(--warn-tint); color: var(--warn); }
+  .toast .toast-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-top: 1px;
+    color: var(--lm-accent);
+  }
+  .toast .toast-icon .icon { width: 16px; height: 16px; }
+  .toast .toast-msg { min-width: 0; overflow-wrap: anywhere; }
+  .toast.ok { border-color: color-mix(in oklch, var(--lm-success) 30%, var(--lm-line)); }
+  .toast.ok .toast-icon { color: var(--lm-success); }
+  .toast.err { border-color: color-mix(in oklch, var(--lm-danger) 34%, var(--lm-line)); }
+  .toast.err .toast-icon { color: var(--lm-danger); }
+  .toast.warn { border-color: color-mix(in oklch, var(--lm-warning) 34%, var(--lm-line)); }
+  .toast.warn .toast-icon { color: var(--lm-warning); }
+  .toast.info .toast-icon { color: var(--lm-accent); }
+  @media (max-width: 640px) {
+    .toast-box {
+      left: var(--space-3);
+      right: var(--space-3);
+      bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+      align-items: stretch;
+    }
+    .toast { max-width: none; }
+  }
 
   /* Symmetric View, Panel & List Transitions */
   @keyframes etsFadeUpIn {
@@ -2396,14 +3300,18 @@
   @media (max-width: 780px) {
     html { -webkit-text-size-adjust: 100%; }
 
-    /* 顶栏：合并成一行，不再折成两排把首屏占掉 150px */
+    /* 顶栏：移动端同样吸顶，保持单行紧凑高度，确保吸顶标签与题型索引始终位于顶栏下方 */
     .topbar {
-      position: static;
+      position: sticky;
+      top: 0;
+      z-index: var(--lm-z-header);
+      height: auto;
+      min-height: 48px;
       padding-top: env(safe-area-inset-top, 0px);
     }
     .topbar-inner {
-      min-height: 0;
-      padding: 8px 12px;
+      min-height: 48px;
+      padding: 6px 12px;
       flex-wrap: nowrap;
       gap: 8px;
       align-items: center;
@@ -2419,11 +3327,8 @@
       margin-left: auto;
       min-width: 0;
       max-width: 100%;
-      overflow-x: auto;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
+      overflow-x: visible;
     }
-    .topbar-actions::-webkit-scrollbar { display: none; }
     .topbar-actions > * { flex: 0 0 auto; }
 
     .user-bar {
@@ -2435,6 +3340,7 @@
     select.compact-select { min-height: 40px; max-width: 92px; }
 
     /* 图标按钮压窄：视觉只留图标，无障碍名保留在 DOM 里 */
+    .btn.mobile-menu-btn:not(.hide) { display: inline-flex; }
     #btnTheme { padding: 0 12px; min-width: 40px; }
     #btnTheme #themeLabel {
       position: absolute;
@@ -2444,51 +3350,91 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
-    #btnLogout { position: relative; padding: 0 12px; min-width: 40px; }
-    #btnLogout > span {
-      position: absolute;
-      width: 1px; height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
 
-    /* 工作区：上下堆叠 */
+    /* 工作区：正文铺满，侧栏改为顶栏左上角汉堡入口触发的滑出抽屉 */
     .workspace {
       grid-template-columns: 1fr;
       padding: 0 12px calc(24px + env(safe-area-inset-bottom, 0px));
       min-height: 0;
     }
-    .sidebar {
-      position: static;
-      max-height: none;
-      border-right: none;
-      border-bottom: 1px solid var(--line);
-      padding-right: 0;
-      padding-bottom: 8px;
+    .sidebar-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      top: var(--sticky-topbar-h, 48px);
+      z-index: calc(var(--lm-z-header) - 6);
+      background: var(--lm-scrim);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--lm-dur-2) var(--lm-ease-out);
     }
-    .hw-list { max-height: 42vh; }
-    .hw-item { padding: 10px 10px; }
+    body.is-sidebar-open .sidebar-backdrop {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .sidebar {
+      position: fixed;
+      top: var(--sticky-topbar-h, 48px);
+      left: 0;
+      bottom: 0;
+      width: min(320px, 86vw);
+      max-height: none;
+      z-index: calc(var(--lm-z-header) - 5);
+      background: var(--lm-surface);
+      border-right: var(--lm-hairline) solid var(--lm-line-strong);
+      border-bottom: none;
+      padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+      box-shadow: var(--lm-shadow-lg);
+      transform: translateX(-105%);
+      visibility: hidden;
+      transition: transform var(--lm-dur-2) var(--lm-ease-out), visibility var(--lm-dur-2);
+    }
+    body.is-sidebar-open .sidebar {
+      transform: translateX(0);
+      visibility: visible;
+    }
+    .sidebar-drawer-head {
+      display: flex;
+    }
+    .empty-mobile-open-btn {
+      display: inline-flex;
+    }
+    .hw-list {
+      flex: 1;
+      max-height: none;
+      padding-right: 2px;
+    }
+    .hw-item { padding: 10px 12px 10px 14px; }
     .main-col { padding: 10px 0 0 0; }
-    .hw-bar { grid-template-columns: 1fr; }
+    .hw-bar { grid-template-columns: 1fr; padding: 14px 0 12px; }
 
-    /* 手机上一个 176px 的吸顶头会把可视区吃掉，这里取消它，只保留阅读工具条吸顶 */
+    /* 手机上作业标题栏随滚动收起，顶栏 + 标签栏 + 题型索引按层级依次吸顶 */
     .hw-sticky-head { position: static; }
-    .reader-bar { top: 0 !important; }
+    .tab-bar { top: var(--sticky-topbar-h, 48px); }
 
     /* 标签栏：铺满屏宽后可横滑，别再挤成一个个窄条 */
     .tab-list {
-      margin: 0 -12px;
-      padding: 0 12px;
+      margin: 0;
+      padding: 0;
       scroll-snap-type: x proximity;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;
+      -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+      mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
     }
     .tab-list::-webkit-scrollbar { display: none; }
+    .section-pills {
+      padding: 4px 0 0;
+      gap: 2px 14px;
+      max-height: 88px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
     .tab-btn {
-      min-height: 44px;
-      padding: 10px 10px;
+      min-height: 48px;
+      padding: 0 2px;
+      margin-right: 16px;
       scroll-snap-align: start;
     }
 
@@ -2527,32 +3473,48 @@
     }
     select.compact-select { font-size: 14px !important; min-height: 40px; }
     .reader-search { width: 100%; min-height: 44px !important; font-size: 16px !important; }
-    .section-pills .filter-btn { min-height: 32px; font-size: 12px; padding: 4px 10px; }
+    .section-pills .filter-btn { min-height: 30px; font-size: 12px; padding: 4px 2px 6px; }
 
-    /* 任务进度浮层：改成底部抽屉，避免绝对定位跑到屏幕外 */
+    /* 任务进度浮层：窄屏依然保持从同步按钮下方展开的浮窗，绝不变成底部抽屉 */
     .task-popover {
-      position: fixed;
-      top: auto;
-      bottom: 0;
-      left: 0;
+      position: absolute;
+      top: calc(100% + 8px);
       right: 0;
-      width: auto;
-      max-height: 72vh;
-      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-      border-bottom: none;
-      transform-origin: bottom center;
-      padding-bottom: env(safe-area-inset-bottom, 0px);
+      width: min(380px, calc(100vw - 24px));
+      max-height: min(68vh, 480px);
+      border-radius: var(--radius-lg);
+      border-bottom: var(--lm-hairline) solid var(--line-strong);
+      transform-origin: top right;
     }
 
+    /* 自动完成页：左右两块各占满一行，避免标题被挤成 0 宽后逐字竖排 */
+    .auto-page-shell { padding: 10px 12px calc(32px + env(safe-area-inset-bottom, 0px)); gap: 12px; }
+    .auto-page-head { padding: 12px 14px; align-items: stretch; }
+    .auto-page-head-left { flex: 1 1 100% !important; }
+    .auto-page-head-right {
+      flex: 1 1 100% !important;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    .auto-page-head-title {
+      font-size: 1.125rem !important;
+      white-space: normal !important;
+      text-align: right;
+    }
+    .auto-card { padding: 16px 14px; gap: 12px; }
+
     /* 登录页 & 内容密度 */
-    .login-shell { margin: 16px auto; padding: 0 12px; }
+    .login-shell { margin: 0 auto; padding: 16px 16px 32px; }
     .sheet { padding: 18px; }
     .login-title { margin-bottom: var(--space-4); }
     .reader-bar { padding: 8px 0; }
-    .exam-section-head { padding: 8px 10px; gap: 8px; }
+    .exam-section-head { padding: 0 0 8px; gap: 8px; }
     .q-card { padding: 12px 0; }
     .tab-panel { padding: 12px 0; }
     .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+    /* 选项在手机上改单列重排，别把英文选项挤成两行错位 */
+    .q-options { grid-template-columns: 1fr; gap: 2px; }
 
     /* 长串（作业名、URL、编号）不撑破版面 */
     .hw-item-title,
@@ -2563,6 +3525,18 @@
 
   /* ---------- 小屏手机（≤480px）---------- */
   @media (max-width: 480px) {
+    .topbar-inner { gap: 5px; }
+    .topbar-actions { gap: 4px; }
+    /* 按钮压成纯图标，文字只留无障碍名；整排按钮不出屏、不横向滚动 */
+    #btnSettings { position: relative; padding: 0 10px; min-width: 40px; justify-content: center; }
+    #settingsBtnLabel {
+      position: absolute;
+      width: 1px; height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
     /* 同步按钮只留图标（保留无障碍名），把横向空间让出来 */
     #btnHeaderSync { position: relative; padding: 0 12px; min-width: 44px; }
     #headerSyncLabel {
@@ -2579,20 +3553,33 @@
     .brand-title { font-size: 0.9375rem; }
     .table-wrap > table { min-width: 500px; }
     .metrics-strip { gap: 6px; }
-    .hw-list { max-height: 38vh; }
   }
 
   /* ---------- 超窄屏（≤400px，如 360 宽安卓机）---------- */
   @media (max-width: 400px) {
-    .topbar-inner { padding: 6px 10px; gap: 6px; }
+    .topbar-inner { padding: 6px 8px; gap: 4px; }
     .brand-mark { width: 28px; height: 28px; }
     .brand-title { font-size: 0.875rem; }
-    .topbar-actions { gap: 4px; }
+    .topbar-actions { gap: 3px; }
     .user-bar { max-width: 56px; font-size: var(--text-xs); }
     select.compact-select { max-width: 56px; padding: 4px 6px; }
-    #btnHeaderSync { min-width: 40px; padding: 0 10px; }
-    .split-toggle { min-width: 24px; padding: 0 4px; }
-    #btnTheme, #btnLogout { min-width: 36px; padding: 0 8px; }
+    #btnSettings { padding: 0 8px; min-width: 36px; }
+    #btnHeaderSync { min-width: 36px; padding: 0 8px; }
+    .split-toggle { min-width: 28px; padding: 0 4px; }
+    #btnTheme { min-width: 36px; padding: 0 8px; }
+  }
+
+  /* ---------- 极窄屏（≤360px）---------- */
+  @media (max-width: 360px) {
+    /* 品牌标题视觉隐藏、保留无障碍语义，把宽度让给操作按钮 */
+    .brand-title {
+      position: absolute;
+      width: 1px; height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
   @media (max-width: 640px) {
@@ -2607,23 +3594,47 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="brand">
-      <div class="brand-mark" id="brandMark" aria-hidden="true">
-        <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7"/>
-          <path d="M4.5 12H11"/>
-          <path class="brand-wave wave-1" d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
-          <path class="brand-wave wave-2" d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8"/>
+    <div class="topbar-left">
+      <button type="button" class="btn btn-sm mobile-menu-btn hide" id="btnMobileSidebar" aria-label="展开作业列表" aria-expanded="false" aria-controls="hwSidebar">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
         </svg>
+      </button>
+      <div class="brand">
+        <div class="brand-mark" id="brandMark" aria-hidden="true">
+          <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7"/>
+            <path d="M4.5 12H11"/>
+            <path class="brand-wave wave-1" d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
+            <path class="brand-wave wave-2" d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8"/>
+          </svg>
+        </div>
+        <h1 class="brand-title">ETScaper</h1>
       </div>
-      <h1 class="brand-title">ETScaper</h1>
     </div>
 
     <div class="topbar-actions">
-      <div class="user-bar hide" id="userPill">
-        <span id="whoText"></span>
-        <select class="compact-select hide" id="ecardSelect" aria-label="切换学生账号"></select>
-      </div>
+      <button type="button" class="btn btn-sm hide" id="btnSettings">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+        <span id="settingsBtnLabel">设置</span>
+      </button>
+      <button type="button" class="btn btn-sm" id="btnTheme" aria-label="切换明暗主题">
+        <span class="theme-icon-slot" data-slot="theme-toggle-icon" aria-hidden="true">
+          <svg id="themeIconSun" class="icon is-active" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/>
+            <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+            <path d="M2 12h2"/><path d="M20 12h2"/>
+            <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="icon is-inactive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </span>
+        <span id="themeLabel">切换到深色</span>
+      </button>
       <div class="header-sync-wrap hide" id="syncGroup">
         <div class="split-btn">
           <button type="button" class="btn btn-sm btn-primary split-main" id="btnHeaderSync">
@@ -2651,69 +3662,63 @@
               <span>刷新</span>
             </button>
           </div>
-          <div id="taskPopoverBody" class="task-popover-body"></div>
+          <div id="taskPopoverBody" class="task-popover-body lm-overlay-scroll"></div>
         </div>
       </div>
-      <a class="btn btn-sm xlumi-link" href="https://xlumi.cn/" target="_blank" rel="noopener noreferrer">
-        <span class="xlumi-icon" aria-hidden="true"></span>
-        <span>xLumi</span>
-      </a>
-      <button type="button" class="btn btn-sm" id="btnTheme" aria-label="切换明暗主题">
-        <span class="theme-icon-slot" aria-hidden="true">
-          <svg id="themeIconSun" class="icon is-active" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/>
-            <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
-            <path d="M2 12h2"/><path d="M20 12h2"/>
-            <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
-          </svg>
-          <svg id="themeIconMoon" class="icon is-inactive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-          </svg>
-        </span>
-        <span id="themeLabel">浅色模式</span>
-      </button>
-      <button type="button" class="btn btn-sm btn-danger hide" id="btnLogout">
-        <svg class="icon logout-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
-        </svg>
-        <span>退出登录</span>
-      </button>
     </div>
   </div>
 </header>
 
-<!-- 登录视图 -->
-<main id="loginView" class="login-shell hide">
-  <section class="sheet" aria-labelledby="loginHeading">
-    <h2 id="loginHeading" class="login-title">登录 e听说账号</h2>
+<!-- 统一入站门禁视图（仅站点认证：外部 OIDC 或 访问口令；通过后直接进入系统） -->
+<main id="gateView" class="login-shell hide">
+  <section class="sheet" aria-labelledby="gateHeading">
+    <div class="gate-brand">
+      <span class="gate-brand-mark" aria-hidden="true">
+        <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7"/>
+          <path d="M4.5 12H11"/>
+          <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
+          <path d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8"/>
+        </svg>
+      </span>
+      <span class="gate-brand-text">
+        <span class="gate-brand-name">ETScaper</span>
+        <span class="gate-brand-sub">e听说作业解析工作台</span>
+      </span>
+    </div>
 
-    <form id="loginForm" class="form-stack" autocomplete="off" novalidate>
-      <div>
-        <label for="sitePassword">网站登录密码</label>
-        <input id="sitePassword" type="password" autocomplete="off" placeholder="请输入网站登录密码" required>
-      </div>
-      <div>
-        <label for="phone">手机号</label>
-        <input id="phone" type="text" inputmode="numeric" autocomplete="off" placeholder="11 位手机号" required>
-      </div>
-      <div>
-        <label for="password">密码</label>
-        <input id="password" type="password" autocomplete="off" placeholder="畅言 / e听说账号密码" required>
-      </div>
-      <div id="smsBox" class="hide">
-        <label for="sms">短信验证码</label>
-        <input id="sms" type="text" autocomplete="off" placeholder="该账号需要设备绑定短信验证码">
-      </div>
-      <div style="font-size:var(--text-xs); color:var(--ink-3);">本站拒绝保存或记住任何信息，每次刷新页面均需重新登录。</div>
-      <div id="loginErr" class="callout callout-err hide" role="alert"></div>
-      <div style="display:flex; align-items:center; gap: var(--space-3);">
-        <button type="submit" class="btn btn-primary" id="btnLogin">
+    <h2 id="gateHeading" class="login-title">验证访问权限</h2>
+
+    <div id="oidcGatePanel" class="gate-panel hide">
+      <p id="oidcGateDesc" class="gate-desc">
+        使用外部身份完成验证，验证后直接进入工作台。
+      </p>
+      <div id="oidcGateErr" class="callout callout-err hide" role="alert"></div>
+      <div class="gate-actions">
+        <a href="/api/oidc/login" class="btn btn-primary" id="btnOidcLogin">
           <svg class="icon login-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>
           </svg>
-          <span>登录</span>
+          <span id="btnOidcLoginText">使用外部账号登录</span>
+        </a>
+      </div>
+    </div>
+
+    <form id="siteAuthForm" class="form-stack hide" autocomplete="off" novalidate>
+      <div>
+        <label for="sitePassword">网站访问口令</label>
+        <input id="sitePassword" type="password" autocomplete="off" placeholder="输入网站访问口令" required>
+      </div>
+      <div class="field-hint">本站不保存口令与账号，刷新页面后需要重新输入。</div>
+      <div id="siteAuthErr" class="callout callout-err hide" role="alert"></div>
+      <div class="gate-actions">
+        <button type="submit" class="btn btn-primary" id="btnSiteAuth">
+          <svg class="icon login-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>
+          </svg>
+          <span>进入系统</span>
         </button>
-        <span class="mono" style="font-size:var(--text-xs); color:var(--ink-2);" id="loginStatus"></span>
+        <span class="mono" style="font-size:var(--text-xs); color:var(--ink-2);" id="siteAuthStatus"></span>
       </div>
     </form>
   </section>
@@ -2721,8 +3726,17 @@
 
 <!-- 主工作台 -->
 <main id="workbenchView" class="workspace hide">
-  <aside class="sidebar" aria-label="作业列表">
+  <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+  <aside class="sidebar" id="hwSidebar" aria-label="作业列表">
     <div class="sidebar-head">
+      <div class="sidebar-drawer-head">
+        <span class="sidebar-drawer-title">作业清单</span>
+        <button type="button" class="btn btn-sm sidebar-close-btn" id="btnCloseSidebar" aria-label="收起作业清单">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
       <div class="seg-tabs" role="tablist" aria-label="作业分类">
         <button type="button" role="tab" class="seg-tab on" data-status="1" aria-selected="true">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2740,7 +3754,7 @@
       <div class="sidebar-search-row">
         <div>
           <label for="hwSearch" class="sr-only">搜索作业</label>
-          <input id="hwSearch" type="search" style="min-height:34px; padding:5px 10px; font-size:var(--text-sm);" placeholder="筛选作业名称...">
+          <input id="hwSearch" type="search" placeholder="筛选作业名称...">
         </div>
       </div>
     </div>
@@ -2758,6 +3772,12 @@
         </svg>
       </div>
       <h2 class="empty-title">从左侧选择或顶部同步作业</h2>
+      <button type="button" class="btn btn-sm empty-mobile-open-btn" id="btnEmptyOpenSidebar">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
+        </svg>
+        <span>展开作业清单</span>
+      </button>
     </div>
 
     <!-- 合并后的无外框作业工作台 -->
@@ -2796,9 +3816,10 @@
         </div>
 
         <div id="hwErrorBox" class="callout callout-err hide" style="margin:10px 0;" role="alert"></div>
+        </div>
 
         <div class="tab-bar">
-          <div class="tab-list" role="tablist" aria-label="作业工作区视图">
+          <div class="tab-list lm-overlay-scroll" role="tablist" aria-label="作业工作区视图">
             <button type="button" role="tab" class="tab-btn on" data-tab="paper" aria-selected="true">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
@@ -2822,10 +3843,9 @@
             </button>
           </div>
         </div>
-        </div>
 
         <!-- 当前试卷解析进度（仅在相关试卷 tablist 下显示） -->
-        <div id="activeTaskBanner" class="task-banner hide" style="margin-top:10px; border:1px solid var(--line); border-radius:var(--radius-md);" aria-live="polite">
+        <div id="activeTaskBanner" class="task-banner hide" style="margin-top:14px;" aria-live="polite">
           <div class="task-banner-top">
             <div class="task-banner-title">
               <span class="pulse-dot" aria-hidden="true"></span>
@@ -2864,8 +3884,136 @@
 <!-- 自动完成配置新页面 -->
 <main id="autoPageView" class="auto-page-shell hide" aria-label="自动完成配置页面"></main>
 
+<footer class="site-footer" aria-label="站点页脚">
+  <div class="site-footer-inner">
+    <div class="footer-left">
+      <span>ETScaper</span>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <a class="footer-link" href="https://xlumi.cn/" target="_blank" rel="noopener noreferrer">
+        <span class="xlumi-icon" aria-hidden="true"></span>
+        <span>xLumi</span>
+      </a>
+    </div>
+    <div class="footer-right">
+      <a class="footer-link hide" id="footerIcpLink" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"></a>
+    </div>
+  </div>
+</footer>
+
+<!-- 设置弹窗（e听说账号绑定、选e卡与站点认证状态） -->
+<dialog id="settingsDialog" class="modal" data-reduced-motion="fade" aria-labelledby="settingsModalTitle">
+  <form method="dialog" id="settingsCloseForm">
+    <div class="modal-body" style="gap: var(--space-4);">
+      <div class="settings-head">
+        <h3 class="modal-title" id="settingsModalTitle" style="margin:0;">系统与账号设置</h3>
+        <button type="button" class="btn btn-sm settings-close-btn" id="btnCloseSettings" aria-label="关闭设置">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <section class="settings-card" aria-label="站点访问身份">
+        <div class="settings-card-head">
+          <div style="flex:1 1 160px; min-width:0;">
+            <div class="settings-eyebrow">站点访问身份</div>
+            <div id="settingsAuthSummary" class="settings-value"></div>
+            <div id="settingsAuthSub" class="settings-sub"></div>
+          </div>
+          <div class="settings-card-actions">
+            <a class="btn btn-sm hide" id="btnSettingsXlumi" href="https://id.xlumi.cn/settings" target="_blank" rel="noopener noreferrer">
+              <span class="xlumi-icon" aria-hidden="true"></span>
+              <span>管理 xLumi ID</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-card" aria-label="e听说账号">
+        <div class="settings-card-head">
+          <div style="flex:1 1 160px; min-width:0;">
+            <div class="settings-eyebrow">e听说账号</div>
+            <div id="settingsEtsSummary" class="settings-value"></div>
+          </div>
+          <div class="settings-card-actions">
+            <button type="button" class="btn btn-sm hide" id="btnToggleRebind">更换账号</button>
+            <button type="button" class="btn btn-sm btn-danger hide" id="btnSettingsUnbind">解除绑定</button>
+          </div>
+        </div>
+
+        <div id="settingsEcardRow" class="hide">
+          <div class="settings-divider" style="margin-bottom:12px;"></div>
+          <label for="ecardSelect">当前学生卡</label>
+          <select id="ecardSelect" aria-label="切换学生账号"></select>
+        </div>
+
+        <div id="settingsBindSection" class="form-stack">
+          <div class="settings-divider"></div>
+          <div id="settingsBindNote" class="settings-sub" style="margin-top:0;"></div>
+          <div>
+            <label for="settingsPhone">e听说手机号</label>
+            <input id="settingsPhone" type="text" inputmode="numeric" autocomplete="off" placeholder="11 位手机号">
+          </div>
+          <div>
+            <label for="settingsPassword">e听说密码</label>
+            <input id="settingsPassword" type="password" autocomplete="off" placeholder="畅言 / e听说账号密码">
+          </div>
+          <div id="settingsSmsBox" class="hide">
+            <label for="settingsSms">短信验证码</label>
+            <input id="settingsSms" type="text" autocomplete="off" placeholder="该账号需要设备绑定短信验证码">
+          </div>
+          <div id="settingsBindErr" class="callout callout-err hide" role="alert"></div>
+          <div style="display:flex; align-items:center; gap: var(--space-3);">
+            <button type="button" class="btn btn-primary" id="btnSettingsBind">绑定并登录</button>
+            <span class="mono" style="font-size:var(--text-xs); color:var(--ink-2);" id="settingsBindStatus"></span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-foot settings-foot">
+      <button type="button" class="btn btn-sm btn-danger-ghost" id="btnSettingsSiteLogout">
+        <svg class="icon logout-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+        </svg>
+        <span id="settingsLogoutLabel">退出登录</span>
+      </button>
+      <button type="button" class="btn btn-sm" id="btnCloseSettingsFoot">完成</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 无外部认证时的强制不可关闭弹窗：进入系统后必须输入 e听说手机号与密码（不保存凭据） -->
+<dialog id="etsBindModal" class="modal" data-reduced-motion="fade" aria-labelledby="etsModalTitle">
+  <form id="modalLoginForm" class="modal-body form-stack" autocomplete="off" novalidate>
+    <h3 class="modal-title" id="etsModalTitle">登录 e听说账号</h3>
+    <p class="modal-desc" style="margin:0;">
+      当前未启用外部身份体系：系统不保存任何凭据，每次刷新页面需重新输入访问口令与 e听说账号密码。
+    </p>
+    <div>
+      <label for="modalPhone">手机号</label>
+      <input id="modalPhone" type="text" inputmode="numeric" autocomplete="off" placeholder="11 位手机号" required>
+    </div>
+    <div>
+      <label for="modalPassword">密码</label>
+      <input id="modalPassword" type="password" autocomplete="off" placeholder="畅言 / e听说账号密码" required>
+    </div>
+    <div id="modalSmsBox" class="hide">
+      <label for="modalSms">短信验证码</label>
+      <input id="modalSms" type="text" autocomplete="off" placeholder="该账号需要设备绑定短信验证码">
+    </div>
+    <div id="modalLoginErr" class="callout callout-err hide" role="alert"></div>
+    <div style="display:flex; align-items:center; gap: var(--space-3);">
+      <button type="submit" class="btn btn-primary" id="btnModalLogin">
+        <span>登录 e听说</span>
+      </button>
+      <span class="mono" style="font-size:var(--text-xs); color:var(--ink-2);" id="modalLoginStatus"></span>
+    </div>
+  </form>
+</dialog>
+
 <!-- 统一确认弹窗 -->
-<dialog id="confirmDialog" class="modal" aria-labelledby="dlgTitle" aria-describedby="dlgDesc">
+<dialog id="confirmDialog" class="modal" data-reduced-motion="fade" aria-labelledby="dlgTitle" aria-describedby="dlgDesc">
   <form method="dialog" id="dlgForm">
     <div class="modal-body">
       <h3 class="modal-title" id="dlgTitle"></h3>
@@ -2876,7 +4024,12 @@
         <input id="dlgSmsInput" type="text" placeholder="请输入收到的短信验证码">
       </div>
       <label id="dlgRememberWrap" class="check-label hide">
-        <input type="checkbox" id="dlgRememberCheck">
+        <span class="lm-switch" data-slot="switch">
+          <input type="checkbox" id="dlgRememberCheck">
+          <span class="lm-switch-track">
+            <span class="lm-switch-thumb" data-slot="switch-thumb" aria-hidden="true"></span>
+          </span>
+        </span>
         <span id="dlgRememberLabel"></span>
       </label>
     </div>
@@ -2926,7 +4079,31 @@ async function api(path, options = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (_) { data = { detail: text }; }
   if (!res.ok) {
-    const msg = (data && (data.detail || data.message)) || `HTTP ${res.status}`;
+    const detailObj = data && typeof data.detail === 'object' ? data.detail : null;
+    if (
+      res.status === 401
+      && detailObj
+      && detailObj.code === 'OIDC_REQUIRED'
+      && path !== '/api/state'
+    ) {
+      appState.oidcAuthenticated = false;
+      appState.gateAuthenticated = false;
+      appState.oidcUser = null;
+      appState.oidcGateError = detailObj.message || '外部身份认证已失效，请重新验证';
+      setTimeout(() => { void refreshState(); }, 0);
+    } else if (
+      res.status === 403
+      && detailObj
+      && detailObj.code === 'SITE_AUTH_REQUIRED'
+      && path !== '/api/state'
+    ) {
+      appState.siteAuthenticated = false;
+      appState.gateAuthenticated = false;
+      setTimeout(() => { void refreshState(); }, 0);
+    }
+    const msg = (detailObj && detailObj.message)
+      || (data && (data.detail || data.message))
+      || `HTTP ${res.status}`;
     const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
     err.status = res.status;
     err.data = data;
@@ -2938,6 +4115,14 @@ async function api(path, options = {}) {
 // ---------------- 状态 ----------------
 
 const appState = {
+  oidcRequired: false,
+  oidcAuthenticated: false,
+  siteAuthenticated: false,
+  gateAuthenticated: false,
+  oidcProviderName: 'SSO',
+  oidcUser: null,
+  oidcGateError: '',
+  etsBound: false,
   loggedIn: false,
   sessionId: '',
   phone: '',
@@ -2970,6 +4155,10 @@ const appState = {
   skipSyncPrefetchCount: 5,
 };
 
+// Folded exam sections live in memory only (never in storage); re-rendering the
+// paper re-applies each fold from this set.
+const collapsedSections = new Set();
+
 // ---------------- 动效引擎（正反对称 / 降级无障碍） ----------------
 
 const MOTION_CLASSES = [
@@ -2981,6 +4170,9 @@ const MOTION_CLASSES = [
 ];
 
 function prefersReducedMotion() {
+  const attr = document.documentElement.dataset.motion;
+  if (attr === 'off') return true;   // explicit operator switch wins over the OS
+  if (attr === 'on') return false;
   return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
@@ -3172,66 +4364,110 @@ function animateReveal(el, show, durationMs = 220) {
   }
 }
 
-function syncSegGlider(container, immediate = false) {
+/* ---------------- Sliding tab indicators ----------------
+   One implementation for the three tab surfaces: the sidebar segmented control,
+   the workbench tab rail and the reader section rail. Geometry is written as
+   left + width so the indicator glides on a single curve (--lm-dur-2,
+   --lm-ease-out) and lands instantly under reduced motion. A ResizeObserver plus
+   an rAF pass keeps it glued to the active tab across re-renders and resizes. */
+const TABS_INDICATOR_SELECTOR = '[data-slot="tabs-indicator"]';
+let tabsIndicatorObserver = null;
+let tabsIndicatorRaf = 0;
+
+function tabsActiveSelector(variant) {
+  if (variant === 'rail') return '.filter-btn.on';
+  if (variant === 'tab') return '.tab-btn.on';
+  return '.seg-tab.on, .auto-mode-tab.on';
+}
+
+function selectTabsTargets() {
+  const targets = [];
+  document.querySelectorAll('.seg-tabs, .auto-mode-tabs').forEach((el) => {
+    targets.push({ el, variant: 'seg' });
+  });
+  const tabList = document.querySelector('.tab-list');
+  if (tabList) targets.push({ el: tabList, variant: 'tab' });
+  return targets;
+}
+
+function syncTabsIndicator(container, variant, immediate = false) {
   if (!container) return;
-  const active = container.querySelector('.seg-tab.on, .auto-mode-tab.on');
+  const active = container.querySelector(tabsActiveSelector(variant));
   if (!active || container.offsetParent === null) return;
-  let glider = container.querySelector(':scope > .seg-glider');
-  if (!glider) {
-    glider = document.createElement('span');
-    glider.className = 'seg-glider';
-    glider.setAttribute('aria-hidden', 'true');
-    container.insertBefore(glider, container.firstChild);
+  let indicator = container.querySelector(TABS_INDICATOR_SELECTOR);
+  if (!indicator) {
+    indicator = document.createElement('span');
+    indicator.className = 'lm-tabs-indicator';
+    indicator.setAttribute('data-slot', 'tabs-indicator');
+    indicator.setAttribute('aria-hidden', 'true');
+    container.insertBefore(indicator, container.firstChild);
     immediate = true;
   }
-  container.classList.add('has-glider');
-  const left = active.offsetLeft;
-  const width = active.offsetWidth;
-  if (width <= 0) return;
+  indicator.setAttribute('data-variant', variant);
+  const width = Math.round(active.offsetWidth);
+  const left = Math.round(active.offsetLeft);
+  if (width <= 0) {
+    indicator.style.width = '0px';
+    return;
+  }
   if (immediate || prefersReducedMotion()) {
-    glider.style.transition = 'none';
-    glider.style.width = `${width}px`;
-    glider.style.transform = `translateX(${left}px)`;
-    void glider.offsetWidth;
-    glider.style.transition = '';
+    const prevTransition = indicator.style.transition;
+    indicator.style.transition = 'none';
+    indicator.style.width = `${width}px`;
+    indicator.style.left = `${left}px`;
+    void indicator.offsetWidth;
+    indicator.style.transition = prevTransition || '';
   } else {
-    glider.style.width = `${width}px`;
-    glider.style.transform = `translateX(${left}px)`;
+    indicator.style.width = `${width}px`;
+    indicator.style.left = `${left}px`;
   }
 }
 
+function scheduleTabsIndicators(immediate = false) {
+  if (tabsIndicatorRaf) {
+    if (!immediate) return;
+    cancelAnimationFrame(tabsIndicatorRaf);
+    tabsIndicatorRaf = 0;
+  }
+  tabsIndicatorRaf = requestAnimationFrame(() => {
+    tabsIndicatorRaf = 0;
+    selectTabsTargets().forEach(({ el, variant }) => syncTabsIndicator(el, variant, immediate));
+    observeTabsTargets();
+  });
+}
+
+function observeTabsTargets() {
+  if (typeof ResizeObserver === 'undefined') return;
+  if (!tabsIndicatorObserver) {
+    tabsIndicatorObserver = new ResizeObserver(() => scheduleTabsIndicators());
+  }
+  tabsIndicatorObserver.disconnect();
+  selectTabsTargets().forEach(({ el, variant }) => {
+    tabsIndicatorObserver.observe(el);
+    const active = el.querySelector(tabsActiveSelector(variant));
+    if (active) tabsIndicatorObserver.observe(active);
+  });
+}
+
+function syncSegGlider(container, immediate = false) {
+  if (!container) return;
+  syncTabsIndicator(container, 'seg', immediate);
+  observeTabsTargets();
+}
+
 function syncAllSegGliders(immediate = false) {
-  document.querySelectorAll('.seg-tabs, .auto-mode-tabs').forEach((el) => syncSegGlider(el, immediate));
+  scheduleTabsIndicators(immediate);
 }
 
 function syncTabGlider(immediate = false) {
   const list = document.querySelector('.tab-list');
-  if (!list || list.offsetParent === null) return;
-  const active = list.querySelector('.tab-btn.on');
-  if (!active) return;
-  let glider = list.querySelector(':scope > .tab-glider');
-  if (!glider) {
-    glider = document.createElement('span');
-    glider.className = 'tab-glider';
-    glider.setAttribute('aria-hidden', 'true');
-    list.appendChild(glider);
-    immediate = true;
-  }
-  list.classList.add('has-glider');
-  const pad = 10;
-  const left = active.offsetLeft + pad;
-  const width = Math.max(0, active.offsetWidth - pad * 2);
-  if (width <= 0) return;
-  if (immediate || prefersReducedMotion()) {
-    glider.style.transition = 'none';
-    glider.style.width = `${width}px`;
-    glider.style.transform = `translateX(${left}px)`;
-    void glider.offsetWidth;
-    glider.style.transition = '';
-  } else {
-    glider.style.width = `${width}px`;
-    glider.style.transform = `translateX(${left}px)`;
-  }
+  if (!list) return;
+  syncTabsIndicator(list, 'tab', immediate);
+  observeTabsTargets();
+}
+
+function syncSectionRail() {
+  // Multi-row wrapped section pills highlight via active pill surface/border directly.
 }
 
 function syncRangeTrack(input) {
@@ -3312,36 +4548,60 @@ function animateDetailsFold(details, open) {
 
 // ---------------- 主题 ----------------
 
-function initTheme() {
-  updateThemeLabel();
-}
+const THEME_MQ = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+let themeUserLocked = false;
+let themeTransitionTimer = null;
+
 function isDarkActive() {
   const attr = document.documentElement.getAttribute('data-theme');
   if (attr === 'dark') return true;
   if (attr === 'light') return false;
-  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  return Boolean(THEME_MQ && THEME_MQ.matches);
 }
 function updateThemeLabel() {
   const dark = isDarkActive();
-  $('themeLabel').textContent = dark ? '深色模式' : '浅色模式';
+  const label = dark ? '切换到浅色' : '切换到深色';
+  const btn = $('btnTheme');
+  $('themeLabel').textContent = label;
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-pressed', String(dark));
   $('themeIconSun').classList.toggle('is-active', !dark);
   $('themeIconSun').classList.toggle('is-inactive', dark);
   $('themeIconMoon').classList.toggle('is-active', dark);
   $('themeIconMoon').classList.toggle('is-inactive', !dark);
 }
-let themeTransitionTimer = null;
-$('btnTheme').addEventListener('click', () => {
-  if (!prefersReducedMotion()) {
-    document.documentElement.classList.add('theme-transitioning');
-    if (themeTransitionTimer) clearTimeout(themeTransitionTimer);
-    themeTransitionTimer = setTimeout(() => {
-      document.documentElement.classList.remove('theme-transitioning');
-      themeTransitionTimer = null;
-    }, 300);
-  }
-  const next = isDarkActive() ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', next);
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
   updateThemeLabel();
+}
+function initTheme() {
+  updateThemeLabel();
+  if (!THEME_MQ || !THEME_MQ.addEventListener) return;
+  // Follow the system until the user picks a side for this session.
+  THEME_MQ.addEventListener('change', (e) => {
+    if (!themeUserLocked) applyTheme(e.matches ? 'dark' : 'light');
+  });
+}
+$('btnTheme').addEventListener('click', () => {
+  themeUserLocked = true;
+  const next = isDarkActive() ? 'light' : 'dark';
+  if (prefersReducedMotion()) {
+    applyTheme(next);
+    return;
+  }
+  if (typeof document.startViewTransition === 'function') {
+    document.startViewTransition(() => applyTheme(next));
+    return;
+  }
+  // Fallback for browsers without View Transitions: dissolve via token colors.
+  const root = document.documentElement;
+  root.setAttribute('data-theme-transition', 'css');
+  if (themeTransitionTimer) clearTimeout(themeTransitionTimer);
+  themeTransitionTimer = setTimeout(() => {
+    root.removeAttribute('data-theme-transition');
+    themeTransitionTimer = null;
+  }, 480);
+  applyTheme(next);
 });
 
 // ---------------- 通用工具 ----------------
@@ -3378,11 +4638,26 @@ function fmtTime(ts) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
+/* Toast — semantic leading icon, hairline border, directional slide + fade */
+const TOAST_ICONS = {
+  ok: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.8 10A10 10 0 1 1 17 3.34"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+  err: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+  warn: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  info: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+};
+const TOAST_MAX_VISIBLE = 4;
+
 function showToast(msg, kind = 'ok') {
+  const box = $('toastBox');
+  const tone = TOAST_ICONS[kind] ? kind : 'ok';
   const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.textContent = msg;
-  $('toastBox').appendChild(el);
+  el.className = `toast ${tone}`;
+  el.setAttribute('data-slot', 'toast');
+  el.setAttribute('role', tone === 'err' ? 'alert' : 'status');
+  el.innerHTML = `<span class="toast-icon">${TOAST_ICONS[tone]}</span><span class="toast-msg"></span>`;
+  el.querySelector('.toast-msg').textContent = msg;
+  box.appendChild(el);
+  while (box.children.length > TOAST_MAX_VISIBLE) box.removeChild(box.firstElementChild);
   let dismissed = false;
   const dismiss = () => {
     if (dismissed) return;
@@ -3394,13 +4669,56 @@ function showToast(msg, kind = 'ok') {
     el.classList.add('is-leaving');
     const clean = () => el.remove();
     el.addEventListener('animationend', clean, { once: true });
-    setTimeout(clean, 220);
+    setTimeout(clean, 260);
   };
   const timer = setTimeout(dismiss, 3200);
   el.addEventListener('click', () => {
     clearTimeout(timer);
     dismiss();
   });
+}
+
+/* Pointer-tracked radial spotlight for text fields. Coordinates land on the
+   field itself; the CSS gradient only renders while [data-lm-spot="1"] and the
+   whole behaviour is skipped under reduced motion. */
+let inputSpotlightBound = false;
+function initInputSpotlight() {
+  if (inputSpotlightBound) return;
+  inputSpotlightBound = true;
+  const SPOT_SKIP = new Set(['checkbox', 'radio', 'range', 'file', 'color', 'submit', 'button', 'hidden', 'image', 'reset']);
+  const isTextField = (node) => {
+    if (!node || node.tagName !== 'INPUT' && node.tagName !== 'TEXTAREA') return false;
+    if (node.tagName === 'TEXTAREA') return true;
+    const type = String(node.getAttribute('type') || 'text').toLowerCase();
+    return !SPOT_SKIP.has(type);
+  };
+  const paint = (node, clientX, clientY) => {
+    const rect = node.getBoundingClientRect();
+    node.style.setProperty('--lm-spot-x', `${(clientX - rect.left).toFixed(1)}px`);
+    node.style.setProperty('--lm-spot-y', `${(clientY - rect.top).toFixed(1)}px`);
+    if (node.dataset.lmSpot !== '1') node.dataset.lmSpot = '1';
+  };
+  const clear = (node) => {
+    if (node && node.dataset && node.dataset.lmSpot) delete node.dataset.lmSpot;
+  };
+  document.addEventListener('pointermove', (e) => {
+    if (prefersReducedMotion() || e.pointerType === 'touch') return;
+    if (isTextField(e.target)) paint(e.target, e.clientX, e.clientY);
+  }, { passive: true });
+  document.addEventListener('pointerover', (e) => {
+    if (prefersReducedMotion() || e.pointerType === 'touch') return;
+    if (isTextField(e.target)) paint(e.target, e.clientX, e.clientY);
+  }, { passive: true });
+  document.addEventListener('pointerout', (e) => clear(e.target), { passive: true });
+  document.addEventListener('focusin', (e) => {
+    if (prefersReducedMotion() || !isTextField(e.target)) return;
+    if (!e.target.style.getPropertyValue('--lm-spot-x')) {
+      e.target.style.setProperty('--lm-spot-x', '50%');
+      e.target.style.setProperty('--lm-spot-y', '50%');
+    }
+    e.target.dataset.lmSpot = '1';
+  });
+  document.addEventListener('focusout', (e) => clear(e.target));
 }
 async function copyText(text) {
   try {
@@ -3533,82 +4851,261 @@ function openConfirmDialog({
 
 // ---------------- 初始化与本地会话 ----------------
 
-let prevLoggedInState = null;
+let prevGateState = null;
+
+function setMobileSidebarOpen(open) {
+  const isOpen = !!open && window.innerWidth <= 780;
+  document.body.classList.toggle('is-sidebar-open', isOpen);
+  const btn = $('btnMobileSidebar');
+  if (btn) {
+    btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    btn.setAttribute('aria-label', isOpen ? '收起作业清单' : '展开作业清单');
+  }
+  const backdrop = $('sidebarBackdrop');
+  if (backdrop) backdrop.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  if (isOpen) {
+    requestAnimationFrame(() => syncAllSegGliders(true));
+  }
+}
+
+function syncMobileMenuVisibility() {
+  const btn = $('btnMobileSidebar');
+  if (!btn) return;
+  const shouldShow = !!appState.gateAuthenticated && !appState.autoPageOpen;
+  btn.classList.toggle('hide', !shouldShow);
+  if (!shouldShow) setMobileSidebarOpen(false);
+}
+
+const mobileSidebarBtn = $('btnMobileSidebar');
+if (mobileSidebarBtn) {
+  mobileSidebarBtn.addEventListener('click', () => {
+    setMobileSidebarOpen(!document.body.classList.contains('is-sidebar-open'));
+  });
+}
+const closeSidebarBtn = $('btnCloseSidebar');
+if (closeSidebarBtn) {
+  closeSidebarBtn.addEventListener('click', () => setMobileSidebarOpen(false));
+}
+const sidebarBackdropEl = $('sidebarBackdrop');
+if (sidebarBackdropEl) {
+  sidebarBackdropEl.addEventListener('click', () => setMobileSidebarOpen(false));
+}
+const emptyOpenSidebarBtn = $('btnEmptyOpenSidebar');
+if (emptyOpenSidebarBtn) {
+  emptyOpenSidebarBtn.addEventListener('click', () => setMobileSidebarOpen(true));
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('is-sidebar-open')) {
+    setMobileSidebarOpen(false);
+  }
+});
+window.addEventListener('resize', () => {
+  if (window.innerWidth > 780 && document.body.classList.contains('is-sidebar-open')) {
+    setMobileSidebarOpen(false);
+  }
+});
+
+function renderSettingsModalContent() {
+  const authSummary = $('settingsAuthSummary');
+  const authSub = $('settingsAuthSub');
+  if (authSummary) {
+    if (appState.oidcRequired && appState.oidcUser) {
+      const label = appState.oidcUser.username
+        ? `@${appState.oidcUser.username}`
+        : (appState.oidcUser.name || appState.oidcUser.email || appState.oidcUser.sub);
+      authSummary.textContent = `${appState.oidcProviderName} · ${label}`;
+      if (authSub) authSub.textContent = '退出登录将同时退出外部账号会话与 e听说系统。';
+    } else {
+      authSummary.textContent = '网站访问口令';
+      if (authSub) authSub.textContent = '仅保存在当前浏览器临时会话中，刷新即失效。';
+    }
+  }
+  const xlumiLink = $('btnSettingsXlumi');
+  if (xlumiLink) xlumiLink.classList.toggle('hide', !appState.oidcRequired);
+
+  const logoutLabel = $('settingsLogoutLabel');
+  if (logoutLabel) {
+    logoutLabel.textContent = appState.oidcRequired
+      ? `退出 ${appState.oidcProviderName} 与 e听说`
+      : '退出登录';
+  }
+
+  const etsSummary = $('settingsEtsSummary');
+  const unbindBtn = $('btnSettingsUnbind');
+  const ecardRow = $('settingsEcardRow');
+  const rebindBtn = $('btnToggleRebind');
+  const bindSection = $('settingsBindSection');
+  const bindNote = $('settingsBindNote');
+  const sel = $('ecardSelect');
+
+  if (appState.loggedIn) {
+    const maskedPhone = maskPhone(appState.phone);
+    const activeAcc = appState.accounts.find((a) => String(a.id) === String(appState.selectedEcardId))
+      || appState.accounts[0];
+    const accName = activeAcc ? (activeAcc.name || activeAcc.real_name || activeAcc.id || '') : '';
+    const cls = activeAcc ? (activeAcc.class_name || activeAcc.grade_name || '') : '';
+    const accLabel = accName ? (cls ? `${accName}（${cls}）` : accName) : '';
+    if (etsSummary) {
+      etsSummary.textContent = [maskedPhone, accLabel].filter(Boolean).join(' · ') || '已登录';
+    }
+    if (unbindBtn) {
+      // Unbind is for OIDC-saved ETS bindings; open-source mode uses unified logout below.
+      unbindBtn.textContent = '解除绑定';
+      unbindBtn.classList.toggle('hide', !appState.oidcRequired);
+    }
+    if (sel && ecardRow) {
+      const accDisplay = (a) => {
+        const nm = a.name || a.real_name || a.id || maskedPhone;
+        const c = a.class_name || a.grade_name || '';
+        return c ? `${nm}（${c}）` : nm;
+      };
+      sel.innerHTML = appState.accounts.map((a) =>
+        `<option value="${escapeHtml(a.id)}" ${String(a.id) === String(appState.selectedEcardId) ? 'selected' : ''}>${escapeHtml(accDisplay(a))}</option>`
+      ).join('');
+      ecardRow.classList.toggle('hide', appState.accounts.length === 0);
+    }
+    if (rebindBtn) rebindBtn.classList.remove('hide');
+    if (bindSection) bindSection.classList.add('hide');
+  } else {
+    if (etsSummary) etsSummary.textContent = '尚未绑定 / 登录 e听说账号';
+    if (unbindBtn) unbindBtn.classList.add('hide');
+    if (ecardRow) ecardRow.classList.add('hide');
+    if (rebindBtn) rebindBtn.classList.add('hide');
+    if (bindSection) bindSection.classList.remove('hide');
+  }
+
+  if (bindNote) {
+    bindNote.textContent = appState.oidcRequired
+      ? `绑定后将加密保存于您的 ${appState.oidcProviderName} 账号下，下次登录即可直接使用。`
+      : '仅保存在当前浏览器页面内存中，刷新页面后需重新输入口令与 e听说账号密码。';
+  }
+}
+
+function openSettingsDialog() {
+  renderSettingsModalContent();
+  const dlg = $('settingsDialog');
+  if (dlg && !dlg.open) {
+    dlg.showModal();
+  }
+}
+
+function syncMandatoryEtsModal() {
+  const modal = $('etsBindModal');
+  if (!modal) return;
+  const shouldOpen = Boolean(
+    appState.gateAuthenticated && !appState.oidcRequired && !appState.loggedIn
+  );
+  if (shouldOpen) {
+    if (!modal.open) modal.showModal();
+  } else if (modal.open) {
+    modal.close();
+  }
+}
 
 async function refreshState() {
   const st = await api('/api/state');
+  appState.oidcRequired = !!st.oidc_required;
+  appState.oidcAuthenticated = !!st.oidc_authenticated;
+  appState.siteAuthenticated = !!st.site_authenticated;
+  appState.gateAuthenticated = !!st.gate_authenticated;
+  appState.oidcProviderName = st.oidc_provider_name || 'SSO';
+  appState.oidcUser = st.oidc_user || null;
+  appState.etsBound = !!st.ets_bound;
   appState.loggedIn = !!st.logged_in;
   appState.sessionId = st.session_id || '';
   appState.phone = st.phone || '';
   appState.accounts = st.accounts || [];
   appState.selectedEcardId = st.selected_ecard_id || '';
+  const icpEl = $('footerIcpLink');
+  const icpText = String(st.icp_beian || '').trim();
+  if (icpEl) {
+    if (icpText) {
+      icpEl.textContent = icpText;
+      icpEl.classList.remove('hide');
+    } else {
+      icpEl.classList.add('hide');
+    }
+  }
 
-  if (!appState.loggedIn) {
-    const wasAutoOpen = appState.autoPageOpen;
+  if (!appState.gateAuthenticated) {
     appState.autoPageOpen = false;
-    const activeAppView = wasAutoOpen ? $('autoPageView') : $('workbenchView');
-    if (prevLoggedInState === true && activeAppView && !activeAppView.classList.contains('hide')) {
-      animateSwapViews(activeAppView, $('loginView'), 'anim-fade-down-in', 'anim-fade-down-out');
+    setMobileSidebarOpen(false);
+    syncMobileMenuVisibility();
+    syncMandatoryEtsModal();
+    const settingsDlg = $('settingsDialog');
+    if (settingsDlg && settingsDlg.open) settingsDlg.close();
+
+    const wasOpen = prevGateState === true;
+    const activeAppView = $('autoPageView').classList.contains('hide') ? $('workbenchView') : $('autoPageView');
+    if (wasOpen && activeAppView && !activeAppView.classList.contains('hide')) {
+      animateSwapViews(activeAppView, $('gateView'), 'anim-fade-down-in', 'anim-fade-down-out');
       $('workbenchView').classList.add('hide');
       $('autoPageView').classList.add('hide');
     } else {
       $('workbenchView').classList.add('hide');
       $('autoPageView').classList.add('hide');
-      animateShow($('loginView'), 'anim-fade-up-in');
+      animateShow($('gateView'), 'anim-fade-up-in');
     }
-    prevLoggedInState = false;
-    $('userPill').classList.add('hide');
+    prevGateState = false;
+    $('btnSettings').classList.add('hide');
     $('syncGroup').classList.add('hide');
-    $('btnLogout').classList.add('hide');
     appState.allTasks = [];
     setTaskPopoverOpen(false);
     stopPolling();
+
+    if (appState.oidcRequired) {
+      $('oidcGatePanel').classList.remove('hide');
+      $('siteAuthForm').classList.add('hide');
+      const providerLabel = appState.oidcProviderName;
+      if ($('btnOidcLoginText')) {
+        $('btnOidcLoginText').textContent = `使用 ${providerLabel} 登录`;
+      }
+      if (appState.oidcGateError) {
+        $('oidcGateDesc').textContent = `未能通过 ${providerLabel} 访问验证，请确认账号权限后重试。`;
+        $('oidcGateErr').textContent = appState.oidcGateError;
+        animateReveal($('oidcGateErr'), true);
+      } else {
+        $('oidcGateDesc').textContent = `使用 ${providerLabel} 完成验证，验证后直接进入工作台。`;
+        animateReveal($('oidcGateErr'), false);
+      }
+    } else {
+      $('oidcGatePanel').classList.add('hide');
+      $('siteAuthForm').classList.remove('hide');
+    }
     return;
   }
 
+  // Gate verified -> enter main system directly!
   const targetAppView = appState.autoPageOpen ? $('autoPageView') : $('workbenchView');
   const otherAppView = appState.autoPageOpen ? $('workbenchView') : $('autoPageView');
   otherAppView.classList.add('hide');
-  if (prevLoggedInState === false && !$('loginView').classList.contains('hide')) {
-    animateSwapViews($('loginView'), targetAppView, 'anim-fade-up-in', 'anim-fade-up-out', () => {
+  if (prevGateState === false && !$('gateView').classList.contains('hide')) {
+    animateSwapViews($('gateView'), targetAppView, 'anim-fade-up-in', 'anim-fade-up-out', () => {
       syncAllSegGliders(true);
       syncTabGlider(true);
     });
   } else {
-    $('loginView').classList.add('hide');
+    $('gateView').classList.add('hide');
     animateShow(targetAppView, 'anim-fade-up-in');
     requestAnimationFrame(() => {
       syncAllSegGliders(true);
       syncTabGlider(true);
     });
   }
-  prevLoggedInState = true;
-  animateShow($('userPill'), 'anim-fade-down-in');
-  animateShow($('syncGroup'), 'anim-fade-down-in');
-  animateShow($('btnLogout'), 'anim-fade-down-in');
+  prevGateState = true;
 
-  const maskedPhone = maskPhone(appState.phone);
-  const activeAcc = appState.accounts.find((a) => String(a.id) === String(appState.selectedEcardId))
-    || appState.accounts[0];
-  const accDisplay = (a) => {
-    const nm = a.name || a.real_name || a.id || maskedPhone;
-    const cls = a.class_name || a.grade_name || '';
-    return cls ? `${nm}（${cls}）` : nm;
-  };
-
-  const sel = $('ecardSelect');
-  if (appState.accounts.length > 1) {
-    $('whoText').innerHTML = maskedPhone ? `<span class="mono">${escapeHtml(maskedPhone)}</span>` : '';
-    sel.innerHTML = appState.accounts.map((a) =>
-      `<option value="${escapeHtml(a.id)}" ${String(a.id) === String(appState.selectedEcardId) ? 'selected' : ''}>${escapeHtml(accDisplay(a))}</option>`
-    ).join('');
-    sel.classList.remove('hide');
-  } else {
-    $('whoText').innerHTML = activeAcc
-      ? `<strong>${escapeHtml(activeAcc.name || activeAcc.real_name || maskedPhone)}</strong>${(activeAcc.class_name || maskedPhone) && (activeAcc.class_name || maskedPhone) !== (activeAcc.name || activeAcc.real_name) ? ` · ${escapeHtml(activeAcc.class_name || maskedPhone)}` : ''}`
-      : `<strong>${escapeHtml(maskedPhone)}</strong>`;
-    sel.classList.add('hide');
+  const settingsLabel = $('settingsBtnLabel');
+  if (settingsLabel) {
+    settingsLabel.textContent = appState.loggedIn ? '设置' : '设置（未绑定）';
   }
+  animateShow($('btnSettings'), 'anim-fade-down-in');
+  animateShow($('syncGroup'), 'anim-fade-down-in');
+  syncMobileMenuVisibility();
+
+  if ($('settingsDialog') && $('settingsDialog').open) {
+    renderSettingsModalContent();
+  }
+  syncMandatoryEtsModal();
 
   const cached = st.cached_homeworks || {};
   appState.homeworksByStatus = {
@@ -3625,22 +5122,27 @@ async function refreshState() {
   renderTaskPopoverButton();
   renderTaskPopover();
 
-  if (appState.activeTask) {
-    if (!appState.selectedHwId) {
-      const targetHw = findHomeworkById(appState.activeTask.homework_id);
-      if (targetHw) await selectHomework(targetHw);
-    }
-    await pollTasksOnce();
-    schedulePoll();
-  } else {
-    await pollTasksOnce();
-    if (appState.selectedHwId) {
-      const stillHere = findHomeworkById(appState.selectedHwId);
-      if (stillHere) await selectHomework(stillHere);
-      else clearSelection();
+  if (appState.loggedIn) {
+    if (appState.activeTask) {
+      if (!appState.selectedHwId) {
+        const targetHw = findHomeworkById(appState.activeTask.homework_id);
+        if (targetHw) await selectHomework(targetHw);
+      }
+      await pollTasksOnce();
+      schedulePoll();
     } else {
-      clearSelection();
+      await pollTasksOnce();
+      if (appState.selectedHwId) {
+        const stillHere = findHomeworkById(appState.selectedHwId);
+        if (stillHere) await selectHomework(stillHere);
+        else clearSelection();
+      } else {
+        clearSelection();
+      }
     }
+  } else {
+    stopPolling();
+    clearSelection();
   }
 }
 
@@ -3653,11 +5155,7 @@ function findHomeworkById(hwId) {
   return null;
 }
 
-// ---------------- 登录 / 登出 / 切卡 ----------------
-
-let realPhone = '';
-let prevMaskedPhone = '';
-let phoneComposing = false;
+// ---------------- 门禁 / 设置 / e听说绑定 / 切卡 ----------------
 
 function maskPhone(raw) {
   return raw
@@ -3666,89 +5164,134 @@ function maskPhone(raw) {
     .join('');
 }
 
-function syncMaskedPhoneInput() {
-  const input = $('phone');
-  const curVal = input.value;
-  const pos = input.selectionStart;
+function attachMaskedPhone(input) {
+  let realVal = '';
+  let prevMasked = '';
+  let composing = false;
 
-  let prefixLen = 0;
-  while (
-    prefixLen < prevMaskedPhone.length
-    && prefixLen < curVal.length
-    && prevMaskedPhone[prefixLen] === curVal[prefixLen]
-  ) {
-    prefixLen += 1;
-  }
+  const sync = () => {
+    const curVal = input.value;
+    const pos = input.selectionStart;
 
-  let suffixLen = 0;
-  while (
-    suffixLen < prevMaskedPhone.length - prefixLen
-    && suffixLen < curVal.length - prefixLen
-    && prevMaskedPhone[prevMaskedPhone.length - 1 - suffixLen] === curVal[curVal.length - 1 - suffixLen]
-  ) {
-    suffixLen += 1;
-  }
-
-  const inserted = curVal.slice(prefixLen, curVal.length - suffixLen).replace(/•/g, '');
-  const head = realPhone.slice(0, prefixLen);
-  const tail = suffixLen > 0 ? realPhone.slice(realPhone.length - suffixLen) : '';
-  realPhone = head + inserted + tail;
-
-  const masked = maskPhone(realPhone);
-  prevMaskedPhone = masked;
-  if (input.value !== masked) {
-    input.value = masked;
-    if (document.activeElement === input && typeof pos === 'number') {
-      const nextPos = Math.min(pos, masked.length);
-      input.setSelectionRange(nextPos, nextPos);
+    let prefixLen = 0;
+    while (
+      prefixLen < prevMasked.length
+      && prefixLen < curVal.length
+      && prevMasked[prefixLen] === curVal[prefixLen]
+    ) {
+      prefixLen += 1;
     }
-  }
+
+    let suffixLen = 0;
+    while (
+      suffixLen < prevMasked.length - prefixLen
+      && suffixLen < curVal.length - prefixLen
+      && prevMasked[prevMasked.length - 1 - suffixLen] === curVal[curVal.length - 1 - suffixLen]
+    ) {
+      suffixLen += 1;
+    }
+
+    const inserted = curVal.slice(prefixLen, curVal.length - suffixLen).replace(/•/g, '');
+    const head = realVal.slice(0, prefixLen);
+    const tail = suffixLen > 0 ? realVal.slice(realVal.length - suffixLen) : '';
+    realVal = head + inserted + tail;
+
+    const masked = maskPhone(realVal);
+    prevMasked = masked;
+    if (input.value !== masked) {
+      input.value = masked;
+      if (document.activeElement === input && typeof pos === 'number') {
+        const nextPos = Math.min(pos, masked.length);
+        input.setSelectionRange(nextPos, nextPos);
+      }
+    }
+  };
+
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    sync();
+  });
+  input.addEventListener('input', () => {
+    if (!composing) sync();
+  });
+
+  return {
+    getValue: () => realVal.trim(),
+    reset: () => {
+      realVal = '';
+      prevMasked = '';
+      input.value = '';
+    },
+  };
 }
 
-$('phone').addEventListener('compositionstart', () => { phoneComposing = true; });
-$('phone').addEventListener('compositionend', () => {
-  phoneComposing = false;
-  syncMaskedPhoneInput();
-});
-$('phone').addEventListener('input', () => {
-  if (!phoneComposing) syncMaskedPhoneInput();
-});
+const modalPhoneCtrl = attachMaskedPhone($('modalPhone'));
+const settingsPhoneCtrl = attachMaskedPhone($('settingsPhone'));
 
-$('loginForm').addEventListener('submit', async (e) => {
+$('siteAuthForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const btn = $('btnLogin');
-  const errEl = $('loginErr');
-  const statusEl = $('loginStatus');
+  const btn = $('btnSiteAuth');
+  const errEl = $('siteAuthErr');
+  const statusEl = $('siteAuthStatus');
   animateReveal(errEl, false);
   btn.disabled = true;
-  statusEl.textContent = '正在验证账号…';
+  statusEl.textContent = '正在校验口令…';
+
+  try {
+    await api('/api/site-auth', {
+      method: 'POST',
+      body: JSON.stringify({ site_password: $('sitePassword').value }),
+    });
+    $('sitePassword').value = '';
+    statusEl.textContent = '';
+    await refreshState();
+  } catch (err) {
+    statusEl.textContent = '';
+    errEl.textContent = err.message;
+    animateReveal(errEl, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// 强制不可关闭弹窗（仅在无外部认证模式且未登录 e听说时弹出）
+$('etsBindModal').addEventListener('cancel', (e) => {
+  e.preventDefault();
+});
+
+$('modalLoginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('btnModalLogin');
+  const errEl = $('modalLoginErr');
+  const statusEl = $('modalLoginStatus');
+  animateReveal(errEl, false);
+  btn.disabled = true;
+  statusEl.textContent = '正在登录 e听说…';
 
   try {
     const body = {
-      site_password: $('sitePassword').value,
-      phone: realPhone.trim(),
-      password: $('password').value,
+      phone: modalPhoneCtrl.getValue(),
+      password: $('modalPassword').value,
+      remember_binding: false,
     };
-    const sms = $('sms').value.trim();
+    const sms = $('modalSms').value.trim();
     if (sms) body.sms_code = sms;
     await api('/api/login', { method: 'POST', body: JSON.stringify(body) });
-    $('sitePassword').value = '';
-    realPhone = '';
-    prevMaskedPhone = '';
-    $('phone').value = '';
-    $('password').value = '';
-    $('sms').value = '';
-    animateReveal($('smsBox'), false);
+    modalPhoneCtrl.reset();
+    $('modalPassword').value = '';
+    $('modalSms').value = '';
+    animateReveal($('modalSmsBox'), false);
     statusEl.textContent = '';
-    showToast('登录成功，已建立独立会话', 'ok');
+    showToast('e听说登录成功', 'ok');
     await refreshState();
   } catch (err) {
     statusEl.textContent = '';
     if (err.status === 428) {
-      animateReveal($('smsBox'), true);
-      errEl.textContent = '需要短信验证码：请在上方填写验证码后再次点登录。';
+      animateReveal($('modalSmsBox'), true);
+      errEl.textContent = '需要短信验证码：请在上方填写验证码后再次点击登录。';
       animateReveal(errEl, true);
-      $('sms').focus();
+      $('modalSms').focus();
     } else {
       errEl.textContent = err.message;
       animateReveal(errEl, true);
@@ -3757,6 +5300,115 @@ $('loginForm').addEventListener('submit', async (e) => {
     btn.disabled = false;
   }
 });
+
+$('btnSettings').addEventListener('click', () => {
+  openSettingsDialog();
+});
+
+$('btnCloseSettings').addEventListener('click', () => {
+  const dlg = $('settingsDialog');
+  if (dlg && dlg.open) dlg.close();
+});
+const closeSettingsFootBtn = $('btnCloseSettingsFoot');
+if (closeSettingsFootBtn) {
+  closeSettingsFootBtn.addEventListener('click', () => {
+    const dlg = $('settingsDialog');
+    if (dlg && dlg.open) dlg.close();
+  });
+}
+
+$('btnToggleRebind').addEventListener('click', () => {
+  const sec = $('settingsBindSection');
+  if (sec) sec.classList.toggle('hide');
+});
+
+$('btnSettingsBind').addEventListener('click', async () => {
+  const btn = $('btnSettingsBind');
+  const errEl = $('settingsBindErr');
+  const statusEl = $('settingsBindStatus');
+  animateReveal(errEl, false);
+  btn.disabled = true;
+  statusEl.textContent = '正在验证并绑定…';
+
+  try {
+    const body = {
+      phone: settingsPhoneCtrl.getValue(),
+      password: $('settingsPassword').value,
+      remember_binding: appState.oidcRequired,
+    };
+    const sms = $('settingsSms').value.trim();
+    if (sms) body.sms_code = sms;
+    await api('/api/login', { method: 'POST', body: JSON.stringify(body) });
+    settingsPhoneCtrl.reset();
+    $('settingsPassword').value = '';
+    $('settingsSms').value = '';
+    animateReveal($('settingsSmsBox'), false);
+    statusEl.textContent = '';
+    showToast(appState.oidcRequired ? '已绑定并记住 e听说账号' : '已切换 e听说账号（仅本次会话有效）', 'ok');
+    await refreshState();
+  } catch (err) {
+    statusEl.textContent = '';
+    if (err.status === 428) {
+      animateReveal($('settingsSmsBox'), true);
+      errEl.textContent = '需要短信验证码：请在上方填写验证码后重试。';
+      animateReveal(errEl, true);
+      $('settingsSms').focus();
+    } else {
+      errEl.textContent = err.message;
+      animateReveal(errEl, true);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btnSettingsUnbind').addEventListener('click', async () => {
+  const res = await openConfirmDialog({
+    title: appState.oidcRequired ? '解除 e听说账号绑定？' : '退出当前 e听说账号？',
+    desc: appState.oidcRequired
+      ? '将清除当前保存的 e听说绑定与本地缓存，下次登录需重新绑定；如有运行中的任务将一并终止。'
+      : '将清除当前页面会话中的 e听说登录态与缓存，并重新弹出登录框。',
+    confirmText: '确认',
+    danger: true,
+  });
+  if (!res.confirmed) return;
+  await api('/api/ets/unbind', { method: 'POST' });
+  appState.selectedHwId = null;
+  appState.hwCache = {};
+  appState.activeTask = null;
+  appState.autoPageOpen = false;
+  appState.autoConfigs = {};
+  const dlg = $('settingsDialog');
+  if (dlg && dlg.open) dlg.close();
+  await refreshState();
+  showToast(appState.oidcRequired ? '已解除 e听说绑定' : '已退出 e听说账号', 'ok');
+});
+
+async function performSiteLogout() {
+  const res = await openConfirmDialog({
+    title: appState.oidcRequired ? `退出 ${appState.oidcProviderName} 与 e听说？` : '退出登录？',
+    desc: appState.oidcRequired
+      ? `将退出当前 ${appState.oidcProviderName} 登录会话并一并退出 e听说系统（已绑定的 e听说账号仍保留在外部账号下）。`
+      : '将清除当前页面会话的全部认证与 e听说凭据，刷新后同样需重新验证。',
+    confirmText: '退出登录',
+    danger: true,
+  });
+  if (!res.confirmed) return;
+  await api('/api/site-logout', { method: 'POST' });
+  appState.selectedHwId = null;
+  appState.hwCache = {};
+  appState.activeTask = null;
+  appState.autoPageOpen = false;
+  appState.autoConfigs = {};
+  appState.oidcGateError = '';
+  setMobileSidebarOpen(false);
+  const dlg = $('settingsDialog');
+  if (dlg && dlg.open) dlg.close();
+  await refreshState();
+  showToast('已退出登录', 'ok');
+}
+
+$('btnSettingsSiteLogout').addEventListener('click', performSiteLogout);
 
 $('ecardSelect').addEventListener('change', async (e) => {
   const newId = e.target.value;
@@ -3785,32 +5437,23 @@ $('ecardSelect').addEventListener('change', async (e) => {
   }
 });
 
-$('btnLogout').addEventListener('click', async () => {
-  const res = await openConfirmDialog({
-    title: '退出当前账号会话？',
-    desc: '将清除本浏览器会话保存的登录凭据和本地解析缓存，如有运行中的任务将一并终止。',
-    confirmText: '退出登录',
-    danger: true,
-  });
-  if (!res.confirmed) return;
-  await api('/api/logout', { method: 'POST' });
-  appState.selectedHwId = null;
-  appState.hwCache = {};
-  appState.activeTask = null;
-  appState.autoPageOpen = false;
-  appState.autoConfigs = {};
-  await refreshState();
-  showToast('已安全退出会话', 'ok');
-});
-
 // ---------------- 作业同步（显式防顶号确认） ----------------
 
 async function requestSyncHomeworks(status = appState.currentStatus) {
+  if (!appState.loggedIn) {
+    if (appState.oidcRequired) {
+      showToast('请先在设置中绑定 e听说账号', 'err');
+      openSettingsDialog();
+    } else {
+      syncMandatoryEtsModal();
+    }
+    return;
+  }
   let prefetchCount = appState.skipSyncPrefetchCount ?? 1;
   if (!appState.skipSyncConfirm) {
     const res = await openConfirmDialog({
       title: '同步云端作业列表？',
-      desc: '将同时拉取「待完成」与「已完成」作业列表。点击「仅同步」将只刷新作业列表；点击「立即检索」将同步列表并在后台预解析时间最新的一张未解析试卷（纯只读解析，不写入作答记录）。',
+      desc: '拉取「待完成」与「已完成」的作业列表。「立即检索」会额外在后台只读解析最新一张未解析试卷，不写入作答记录。',
       summaryRows: [
         ['同步范围', '待完成与已完成全部作业'],
         ['预解析检索', '仅同步（不检索）/ 立即检索（预解析最新一张未解析的）'],
@@ -3941,6 +5584,15 @@ $('hwSearch').addEventListener('input', (e) => {
 
 function renderSidebar() {
   const listEl = $('hwList');
+  if (!appState.loggedIn) {
+    delete listEl.dataset.sig;
+    listEl.innerHTML = `
+      <div class="empty-state" style="padding: var(--space-5) var(--space-3); gap: var(--space-3);">
+        <h3 class="empty-title" style="font-size:var(--text-sm);">尚未绑定 e听说账号</h3>
+        <button type="button" class="btn btn-sm btn-primary" onclick="openSettingsDialog()">前往设置绑定</button>
+      </div>`;
+    return;
+  }
   const rawList = appState.homeworksByStatus[appState.currentStatus];
 
   if (rawList === null) {
@@ -4003,11 +5655,11 @@ function renderSidebar() {
         ? '<span style="color:var(--ok); font-weight:600;">✓ 已解析</span>'
         : '<span></span>';
 
-    return `<button type="button" class="hw-item ${isSel ? 'on' : ''}" data-hw-id="${escapeHtml(hw.id)}">
+    return `<button type="button" data-slot="list-item" class="hw-item ${isSel ? 'on' : ''}" data-hw-id="${escapeHtml(hw.id)}">
       <div class="hw-item-title">${escapeHtml(hw.name)}</div>
-      <div class="hw-item-meta">
+      <div class="hw-item-meta" data-slot="list-item-meta">
         ${statusHtml}
-        <span class="mono" style="color:${hasScore ? 'var(--ok)' : 'var(--ink-3)'}; font-weight:${hasScore ? '600' : '400'};">${escapeHtml(scoreStr)}</span>
+        <span class="mono lm-tabular" style="color:${hasScore ? 'var(--ok)' : 'var(--ink-3)'}; font-weight:${hasScore ? '600' : '400'};">${escapeHtml(scoreStr)}</span>
       </div>
     </button>`;
   }).join('');
@@ -4036,6 +5688,7 @@ function clearSelection() {
 }
 
 async function selectHomework(hw) {
+  setMobileSidebarOpen(false);
   const prevHwId = appState.selectedHwId;
   const switched = prevHwId !== hw.id;
   const seq = ++appState.selectSeq;
@@ -4405,6 +6058,7 @@ function getAutoConfig(hw) {
     appState.autoConfigs[hwId] = {
       scoreMode: 'ratio',
       ratio: 95,
+      listenStrong: false,
       tts: true,
       durationMode: 'auto',
       durationMin: Math.floor(initSec / 60),
@@ -4464,6 +6118,8 @@ function openAutoPage(hw) {
   if (!hw) return;
   appState.selectedHwId = hw.id;
   appState.autoPageOpen = true;
+  setMobileSidebarOpen(false);
+  syncMobileMenuVisibility();
   animateSwapViews($('workbenchView'), $('autoPageView'), 'anim-slide-in-right', 'anim-slide-out-left', () => {
     renderAutoPage();
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -4473,6 +6129,7 @@ function openAutoPage(hw) {
 function closeAutoPage(doScroll = true) {
   if (!appState.autoPageOpen) return;
   appState.autoPageOpen = false;
+  syncMobileMenuVisibility();
   animateSwapViews($('autoPageView'), $('workbenchView'), 'anim-slide-in-left', 'anim-slide-out-right', () => {
     syncAllSegGliders(true);
     syncTabGlider(true);
@@ -4530,7 +6187,9 @@ function updateAutoPageSummary() {
   }
   const modeEl = $('autoSummaryModeVal');
   if (modeEl) {
-    modeEl.textContent = isCustomSections ? `自定义各大题（${sections.length} 项）` : `按总分比例（${cfg.ratio}%）`;
+    modeEl.textContent = isCustomSections
+      ? `自定义各大题（${sections.length} 项）`
+      : `按总分比例（${cfg.ratio}%）${cfg.listenStrong ? ' · 听力优先' : ''}`;
   }
   const ratioEstEl = $('autoPageEstChip');
   if (ratioEstEl) {
@@ -4636,12 +6295,14 @@ function renderAutoPage() {
 
   const ratioPanelHtml = `
     <div id="autoModeRatioPanel" class="${cfg.scoreMode === 'ratio' ? '' : 'hide'}">
-      <label for="autoPageRatioRange">目标得分率（10% – 95%）</label>
+      <div class="ratio-head-row">
+        <label for="autoPageRatioRange">目标得分率（10% – 95%）</label>
+        <strong class="mono ratio-est-chip" id="autoPageEstChip"></strong>
+      </div>
       <div class="ratio-controls">
         <input id="autoPageRatioRange" type="range" min="10" max="95" step="1" value="${cfg.ratio}">
         <input id="autoPageRatioInput" class="ratio-number" type="number" min="10" max="95" step="1" value="${cfg.ratio}" aria-label="目标得分率百分比">
         <span class="mono" style="font-size:var(--text-sm); color:var(--ink-2);">%</span>
-        <strong class="mono" style="color:var(--accent); font-size:var(--text-sm);" id="autoPageEstChip"></strong>
       </div>
       <div class="preset-row" style="margin-top:10px;">
         <span style="font-size:var(--text-xs); color:var(--ink-3);">快捷比例：</span>
@@ -4651,6 +6312,20 @@ function renderAutoPage() {
       </div>
       <div class="callout" style="margin-top:12px;">
         <div>按总分比例自动分配各题得分：<strong>客观题仅取 0 或满分</strong>，<strong>口语题按 0.125 分档位</strong>自动配平。${sections.length ? `（本卷共 ${sections.length} 个大题，可切换至「自定义各大题得分」精细调整）` : ''}</div>
+      </div>
+      <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px;">
+        <label class="check-label">
+          <span class="lm-switch" data-slot="switch">
+            <input type="checkbox" id="autoPageListeningCheck" ${cfg.listenStrong ? 'checked' : ''}>
+            <span class="lm-switch-track">
+              <span class="lm-switch-thumb" data-slot="switch-thumb" aria-hidden="true"></span>
+            </span>
+          </span>
+          <span>听力优先保分</span>
+        </label>
+        <div style="font-size:var(--text-xs); color:var(--ink-3); padding-left:50px;">
+          得分率 ≥90% 时听力拿满分，低于 90% 只错 1–2 道听力题，扣分挪到口语类大题。上海卷按 1 分题、1.5 分题分档。
+        </div>
       </div>
     </div>`;
 
@@ -4767,10 +6442,9 @@ function renderAutoPage() {
           </div>
         </div>
       </div>
-      <div class="auto-page-head-right" style="display:flex; align-items:center; gap:12px; flex-shrink:0;">
-        ${!parsed ? `<button type="button" class="btn btn-sm" id="btnAutoHeaderParse" ${busy ? 'disabled' : ''}>先解析试卷</button>` : ''}
-        <div class="auto-page-head-title" style="font-size:1.625rem; font-weight:800; color:var(--ink-1); letter-spacing:-0.02em; line-height:1; white-space:nowrap;">自动完成配置</div>
-      </div>
+      ${!parsed ? `<div class="auto-page-head-right" style="display:flex; align-items:center; gap:12px; flex-shrink:0;">
+        <button type="button" class="btn btn-sm" id="btnAutoHeaderParse" ${busy ? 'disabled' : ''}>先解析试卷</button>
+      </div>` : ''}
     </div>
 
     ${taskBannerHtml}
@@ -4823,10 +6497,15 @@ function renderAutoPage() {
 
           <div style="padding-top:12px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px;">
             <label class="check-label">
-              <input type="checkbox" id="autoPageTtsCheck" ${cfg.tts ? 'checked' : ''}>
+              <span class="lm-switch" data-slot="switch">
+                <input type="checkbox" id="autoPageTtsCheck" ${cfg.tts ? 'checked' : ''}>
+                <span class="lm-switch-track">
+                  <span class="lm-switch-thumb" data-slot="switch-thumb" aria-hidden="true"></span>
+                </span>
+              </span>
               <span>口语题使用 Edge-TTS 合成真实英文语音</span>
             </label>
-            <div style="font-size:var(--text-xs); color:var(--ink-3); padding-left:25px;">
+            <div style="font-size:var(--text-xs); color:var(--ink-3); padding-left:50px;">
               开启后为朗读、回答、转述等口语题并发合成英文语音并上传（失败自动回退静音占位）；关闭则直接使用静音帧占位，提交更快。
             </div>
           </div>
@@ -4997,6 +6676,13 @@ function renderAutoPage() {
       playOneShotAnim($('autoSummaryScoreVal'), 'is-score-updated');
     });
   });
+
+  if ($('autoPageListeningCheck')) {
+    $('autoPageListeningCheck').addEventListener('change', (e) => {
+      cfg.listenStrong = Boolean(e.target.checked);
+      updateAutoPageSummary();
+    });
+  }
 
   const updateSectionRowUI = (sec, nextVal, nextIdx) => {
     const key = getSectionKey(sec);
@@ -5201,6 +6887,10 @@ function renderAutoPage() {
         ? `≈ ${fmtScore(Number((totalPoint * cfg.ratio / 100).toFixed(2)))} / ${fmtScore(totalPoint)} 分`
         : `${cfg.ratio}%`;
       summaryRows.push(['目标得分率', `${cfg.ratio}%（${estStr}）`, { danger: isHighRate }]);
+      if (cfg.listenStrong) {
+        payload.listening_strong = true;
+        summaryRows.push(['听力优先保分', '开启（听力只错最少几道，扣分挪到口语）']);
+      }
     }
     summaryRows.push(['上报时长', durDesc]);
     summaryRows.push(['口语音频', cfg.tts ? 'Edge-TTS 合成英文语音' : '静音帧占位', { danger: !cfg.tts }]);
@@ -6048,8 +7738,28 @@ function isRedundantChoiceAnswers(q, cleanAnswers, letters) {
 }
 
 const ICON_CHEVRON = '<svg class="icon fold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+const ICON_CHEVRON_DOWN = '<svg class="icon sec-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
 const ICON_COPY = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
-const ICON_TAG = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>';
+const ICON_SEC_HEADPHONES = '<svg class="icon" data-sec-icon="listening" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>';
+const ICON_SEC_MIC = '<svg class="icon" data-sec-icon="read-aloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+const ICON_SEC_QUESTION = '<svg class="icon" data-sec-icon="ask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>';
+const ICON_SEC_IMAGE = '<svg class="icon" data-sec-icon="picture" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
+const ICON_SEC_REPLY = '<svg class="icon" data-sec-icon="response" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>';
+const ICON_SEC_SPEAK = '<svg class="icon" data-sec-icon="speaking" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>';
+const ICON_SEC_READING = '<svg class="icon" data-sec-icon="reading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>';
+const ICON_SEC_DEFAULT = '<svg class="icon" data-sec-icon="default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+
+function getSectionIcon(secName) {
+  const s = String(secName || '').trim();
+  if (/看图|图片描述|图画|picture/i.test(s)) return ICON_SEC_IMAGE;
+  if (/朗读|模仿|跟读|read\s*aloud/i.test(s)) return ICON_SEC_MIC;
+  if (/情景提问|提问|询问|三问|角色扮演|ask\s*question/i.test(s)) return ICON_SEC_QUESTION;
+  if (/快速应答|情景反应|听后回答|回答问题|简述和回答|问答|quick\s*response/i.test(s)) return ICON_SEC_REPLY;
+  if (/口头作文|话题简述|信息转述|复述|说话|口语|自由表达|speaking|retell|oral/i.test(s)) return ICON_SEC_SPEAK;
+  if (/听力|听短|听长|听对话|听独白|听选|听写|听后|短对话|长对话|Section\s*[AB]\b|listening/i.test(s)) return ICON_SEC_HEADPHONES;
+  if (/阅读|完形|选择|单选|多选|填空|语法|词汇|reading|cloze|choice/i.test(s)) return ICON_SEC_READING;
+  return ICON_SEC_DEFAULT;
+}
 const ICON_CHECK = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
 function isShanghaiPaper(hw, parsed) {
@@ -6248,13 +7958,13 @@ function renderPaperPanel(hw, parsed, opts = {}) {
           </div>
         </div>
       </div>
-      ${uniqueSecNames.length > 1 ? `
-        <div class="section-pills" role="navigation" aria-label="题型大题快速跳转">
-          ${uniqueSecNames.map((name) =>
-            `<button type="button" class="filter-btn" data-sec-jump="${escapeHtml(name)}">${ICON_TAG}<span>${escapeHtml(name)} (${secCountMap.get(name)})</span></button>`
-          ).join('')}
-        </div>` : ''}
-    </div>`;
+    </div>
+    ${uniqueSecNames.length > 1 ? `
+      <div class="section-pills" role="navigation" aria-label="题型大题快速跳转">
+        ${uniqueSecNames.map((name) =>
+          `<button type="button" class="filter-btn" data-sec-jump="${escapeHtml(name)}">${getSectionIcon(name)}<span>${escapeHtml(name)} (${secCountMap.get(name)})</span></button>`
+        ).join('')}
+      </div>` : ''}`;
 
   // 过滤题目
   const filteredSections = sections.map((sec) => {
@@ -6272,7 +7982,7 @@ function renderPaperPanel(hw, parsed, opts = {}) {
   const shanghai = isShanghaiPaper(hw, parsed);
   let bodyHtml = '';
   if (!filteredSections.length) {
-    bodyHtml = `<div class="empty-state"><h3 class="empty-title" style="font-size:var(--text-base);">无匹配结果</h3></div>`;
+    bodyHtml = `<div class="empty-state"><h3 class="empty-title empty-title-sm">无匹配结果</h3></div>`;
   } else if (appState.viewMode === 'compact') {
     const rows = groupSectionsForCompact(filteredSections).flatMap((group) => {
       if (!group.isReadAloud) {
@@ -6398,16 +8108,25 @@ function renderPaperPanel(hw, parsed, opts = {}) {
       <tbody>${rows}</tbody>
     </table></div>`;
   } else {
-    bodyHtml = filteredSections.map((sec) => `
-      <div class="exam-section" data-sec-name="${escapeHtml(sec.name)}">
+    bodyHtml = filteredSections.map((sec) => {
+      const folded = collapsedSections.has(sec.name);
+      return `
+      <div class="exam-section${folded ? ' is-collapsed' : ''}" data-sec-name="${escapeHtml(sec.name)}">
         <div class="exam-section-head">
-          <h3 class="exam-section-title">${escapeHtml(sec.name)}</h3>
+          <h3 class="exam-section-title">${getSectionIcon(sec.name)}<span>${escapeHtml(sec.name)}</span></h3>
+          <button type="button" class="sec-toggle" data-sec-toggle="${escapeHtml(sec.name)}" aria-expanded="${folded ? 'false' : 'true'}" title="折叠 / 展开本大题">
+            <span class="lm-tabular">${sec.items.length} 题</span>
+            ${ICON_CHEVRON_DOWN}
+          </button>
         </div>
-        <div class="q-list">
-          ${sec.items.map((q) => renderQuestionCard(q)).join('')}
+        <div class="sec-collapse">
+          <div class="q-list">
+            ${sec.items.map((q) => renderQuestionCard(q)).join('')}
+          </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   panel.innerHTML = toolbarHtml + `<div class="paper-body-stage" id="paperBodyStage">${bodyHtml}</div>`;
@@ -6415,13 +8134,17 @@ function renderPaperPanel(hw, parsed, opts = {}) {
   if (opts.viewSlideDir) {
     requestAnimationFrame(() => {
       syncSegGlider(viewSegTabs, false);
+      syncSectionRail(false);
     });
     playOneShotAnim(
       $('paperBodyStage'),
       opts.viewSlideDir === 'right' ? 'anim-slide-in-right' : 'anim-slide-in-left'
     );
   } else {
-    requestAnimationFrame(() => syncSegGlider(viewSegTabs, true));
+    requestAnimationFrame(() => {
+      syncSegGlider(viewSegTabs, true);
+      syncSectionRail(true);
+    });
   }
 
   // 事件绑定
@@ -6494,18 +8217,15 @@ function renderPaperPanel(hw, parsed, opts = {}) {
         return;
       }
       updateStickyOffsets();
-      const topbar = document.querySelector('.topbar');
-      const hwHead = $('hwStickyHead');
-      const readerBar = panel.querySelector('.reader-bar');
-      const thead = appState.viewMode === 'compact' ? panel.querySelector('.compact-table thead') : null;
-      const topbarH = topbar && getComputedStyle(topbar).position === 'sticky'
-        ? topbar.getBoundingClientRect().height
-        : 0;
-      const offset = topbarH
-        + (hwHead ? hwHead.getBoundingClientRect().height : 0)
-        + (readerBar ? readerBar.getBoundingClientRect().height : 0)
-        + (thead ? thead.getBoundingClientRect().height : 0)
-        + 8;
+      // Jumping into a folded section should reveal it first, otherwise the
+      // smooth scroll lands on a collapsed block.
+      if (targetEl.classList && targetEl.classList.contains('is-collapsed')) {
+        targetEl.classList.remove('is-collapsed');
+        const toggle = targetEl.querySelector('[data-sec-toggle]');
+        if (toggle) toggle.setAttribute('aria-expanded', 'true');
+        collapsedSections.delete(targetEl.dataset.secName || '');
+      }
+      const offset = getStickyHeaderBottom() + 12;
       const targetTop = window.scrollY + targetEl.getBoundingClientRect().top - offset;
       window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
       const pulseTarget = targetEl.querySelector('.exam-section-head') || targetEl;
@@ -6515,6 +8235,20 @@ function renderPaperPanel(hw, parsed, opts = {}) {
         pulseTarget.classList.add('is-jump-highlight');
         setTimeout(() => pulseTarget.classList.remove('is-jump-highlight'), 1100);
       }
+    });
+  });
+
+  panel.querySelectorAll('[data-sec-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.dataset.secToggle || '';
+      const section = btn.closest('.exam-section');
+      if (!section) return;
+      const nextFolded = !section.classList.contains('is-collapsed');
+      section.classList.toggle('is-collapsed', nextFolded);
+      btn.setAttribute('aria-expanded', nextFolded ? 'false' : 'true');
+      if (nextFolded) collapsedSections.add(name);
+      else collapsedSections.delete(name);
+      if (typeof updateStickyOffsets === 'function') updateStickyOffsets();
     });
   });
 
@@ -6562,18 +8296,7 @@ function renderPaperPanel(hw, parsed, opts = {}) {
       animateDetailsFold(details, false);
       const summary = details.querySelector('summary');
       if (!summary) return;
-      const topbar = document.querySelector('.topbar');
-      const hwHead = $('hwStickyHead');
-      const readerBar = panel.querySelector('.reader-bar');
-      const thead = appState.viewMode === 'compact' ? panel.querySelector('.compact-table thead') : null;
-      const topbarH = topbar && getComputedStyle(topbar).position === 'sticky'
-        ? topbar.getBoundingClientRect().height
-        : 0;
-      const offset = topbarH
-        + (hwHead ? hwHead.getBoundingClientRect().height : 0)
-        + (readerBar ? readerBar.getBoundingClientRect().height : 0)
-        + (thead ? thead.getBoundingClientRect().height : 0)
-        + 8;
+      const offset = getStickyHeaderBottom() + 8;
       const rect = summary.getBoundingClientRect();
       if (rect.top < offset) {
         window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - offset), behavior: 'smooth' });
@@ -6761,7 +8484,7 @@ function renderDiagPanel(diag) {
     const color = row.status === 'ok' ? 'var(--ok)' : row.status === '模板外题型' ? 'var(--warn)' : 'var(--err)';
     return `<tr>
       <td><strong>${escapeHtml(row.name)}</strong></td>
-      <td class="mono">${escapeHtml(row.structure || '—')}</td>
+      <td class="mono lm-code">${escapeHtml(row.structure || '—')}</td>
       <td class="num">${row.expected_count ?? '—'}</td>
       <td class="num">${row.actual_count ?? '—'}</td>
       <td class="num">${fmt(row.expected_score)}</td>
@@ -6771,8 +8494,8 @@ function renderDiagPanel(diag) {
   }).join('');
 
   const pkgRows = packages.map((pkg) => `<tr>
-    <td class="mono">${escapeHtml(pkg.dir)}</td>
-    <td class="mono">${escapeHtml(pkg.structure || '—')}</td>
+    <td class="mono lm-code">${escapeHtml(pkg.dir)}</td>
+    <td class="mono lm-code">${escapeHtml(pkg.structure || '—')}</td>
     <td class="mono">${escapeHtml(pkg.entity_id || '—')}</td>
     <td><span style="color:${pkg.parsed ? 'var(--ok)' : 'var(--err)'}; font-weight:600;">${pkg.parsed ? '已产出题目' : '未产出'}</span></td>
   </tr>`).join('');
@@ -6805,21 +8528,25 @@ function renderDiagPanel(diag) {
 
 // ---------------- 吸顶偏移同步 ----------------
 
+/* Only elements that are actually sticky may contribute to the offset stack:
+   the topbar, the workbench tab rail, the sticky section jump pills, and a
+   sticky table head in compact mode. */
+function stickyHeightOf(el) {
+  if (!el) return 0;
+  if (getComputedStyle(el).position !== 'sticky') return 0;
+  return el.getBoundingClientRect().height;
+}
+
 function updateStickyOffsets() {
   const root = document.documentElement;
-  const topbar = document.querySelector('.topbar');
-  const hwHead = $('hwStickyHead');
-  const readerBar = document.querySelector('#panelPaper .reader-bar');
-
-  const topbarH = topbar && getComputedStyle(topbar).position === 'sticky'
-    ? topbar.getBoundingClientRect().height
-    : 0;
-  const hwHeadH = hwHead ? hwHead.getBoundingClientRect().height : 0;
-  const readerBarH = readerBar ? readerBar.getBoundingClientRect().height : 0;
+  const topbarH = stickyHeightOf(document.querySelector('.topbar'));
+  const tabBarH = stickyHeightOf(document.querySelector('.tab-bar'));
+  const sectionPillsH = stickyHeightOf(document.querySelector('#panelPaper .section-pills'));
 
   root.style.setProperty('--sticky-topbar-h', `${topbarH.toFixed(2)}px`);
-  root.style.setProperty('--sticky-reader-top', `${(topbarH + hwHeadH).toFixed(2)}px`);
-  root.style.setProperty('--sticky-table-top', `${(topbarH + hwHeadH + readerBarH).toFixed(2)}px`);
+  root.style.setProperty('--sticky-tabs-h', `${tabBarH.toFixed(2)}px`);
+  root.style.setProperty('--sticky-section-h', `${sectionPillsH.toFixed(2)}px`);
+  root.style.setProperty('--sticky-table-top', `${(topbarH + tabBarH + sectionPillsH).toFixed(2)}px`);
 }
 
 let stickyResizeObserver = null;
@@ -6832,21 +8559,24 @@ function syncStickyObservers() {
     stickyReaderObserver = new ResizeObserver(updateStickyOffsets);
   }
   stickyReaderObserver.disconnect();
-  const readerBar = document.querySelector('#panelPaper .reader-bar');
-  if (readerBar) stickyReaderObserver.observe(readerBar);
+  const sectionPills = document.querySelector('#panelPaper .section-pills');
+  if (sectionPills) stickyReaderObserver.observe(sectionPills);
 }
 
 if (typeof ResizeObserver !== 'undefined') {
   stickyResizeObserver = new ResizeObserver(updateStickyOffsets);
   const topbar = document.querySelector('.topbar');
+  const tabBar = document.querySelector('.tab-bar');
   const hwHead = $('hwStickyHead');
   if (topbar) stickyResizeObserver.observe(topbar);
+  if (tabBar) stickyResizeObserver.observe(tabBar);
   if (hwHead) stickyResizeObserver.observe(hwHead);
 }
 window.addEventListener('resize', () => {
   updateStickyOffsets();
   syncAllSegGliders(true);
   syncTabGlider(true);
+  observeTabsTargets();
 });
 updateStickyOffsets();
 
@@ -6855,18 +8585,12 @@ updateStickyOffsets();
 let scrollSpyRaf = 0;
 
 function getStickyHeaderBottom() {
-  const topbar = document.querySelector('.topbar');
-  const hwHead = $('hwStickyHead');
   const panel = $('panelPaper');
-  const readerBar = panel ? panel.querySelector('.reader-bar') : null;
   const thead = appState.viewMode === 'compact' && panel ? panel.querySelector('.compact-table thead') : null;
-  const topbarH = topbar && getComputedStyle(topbar).position === 'sticky'
-    ? topbar.getBoundingClientRect().height
-    : 0;
-  return topbarH
-    + (hwHead ? hwHead.getBoundingClientRect().height : 0)
-    + (readerBar ? readerBar.getBoundingClientRect().height : 0)
-    + (thead ? thead.getBoundingClientRect().height : 0);
+  return stickyHeightOf(document.querySelector('.topbar'))
+    + stickyHeightOf(document.querySelector('.tab-bar'))
+    + stickyHeightOf(panel ? panel.querySelector('.section-pills') : null)
+    + stickyHeightOf(thead);
 }
 
 function updateActiveSectionPill() {
@@ -6902,9 +8626,13 @@ function updateActiveSectionPill() {
     } catch (_) {}
   }
 
+  let railChanged = false;
   pills.forEach((btn) => {
-    btn.classList.toggle('on', activeNames.has(btn.dataset.secJump));
+    const on = activeNames.has(btn.dataset.secJump);
+    if (btn.classList.contains('on') !== on) railChanged = true;
+    btn.classList.toggle('on', on);
   });
+  if (railChanged) syncSectionRail();
 }
 
 function scheduleScrollSpy() {
@@ -6918,11 +8646,45 @@ window.addEventListener('resize', scheduleScrollSpy, { passive: true });
 // ---------------- 启动 ----------------
 
 initTheme();
-refreshState().catch((err) => {
-  animateShow($('loginView'), 'anim-fade-up-in');
-  $('loginErr').textContent = err.message;
-  animateReveal($('loginErr'), true);
-});
+initInputSpotlight();
+(async function boot() {
+  try {
+    const rawHash = window.location.hash ? window.location.hash.slice(1) : '';
+    if (rawHash) {
+      const hp = new URLSearchParams(rawHash);
+      const ticket = hp.get('oidc_ticket');
+      const oidcErr = hp.get('oidc_error');
+      if (ticket || oidcErr) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      if (oidcErr) {
+        const rawErr = decodeURIComponent(oidcErr);
+        const errMap = {
+          invalid_or_expired_state: '登录验证状态已过期或重复失效，请重新点击下方按钮验证。',
+          missing_code_or_state: '缺少授权回调参数，请重新点击下方按钮验证。',
+          missing_oidc_tokens: '身份中心未返回有效令牌，请重试。',
+          missing_sub: '身份中心未返回用户标识，请重试。',
+        };
+        appState.oidcGateError = errMap[rawErr] || rawErr;
+      } else if (ticket) {
+        await api('/api/oidc/claim', {
+          method: 'POST',
+          body: JSON.stringify({ ticket }),
+        });
+      }
+    }
+    await refreshState();
+  } catch (err) {
+    appState.oidcGateError = err.message || '初始化验证失败';
+    await refreshState().catch(() => {
+      animateShow($('gateView'), 'anim-fade-up-in');
+      $('siteAuthForm').classList.add('hide');
+      $('oidcGatePanel').classList.remove('hide');
+      $('oidcGateErr').textContent = err.message;
+      animateReveal($('oidcGateErr'), true);
+    });
+  }
+})();
 
 // 开发服务器自动刷新
 (async function watchDevReload() {
