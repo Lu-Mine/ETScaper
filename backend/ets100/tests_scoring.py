@@ -8,6 +8,7 @@ from .scoring import (
     _JavaRandom,
     allocate_by_section_targets,
     allocate_section_scores,
+    allocate_with_listening_bias,
     build_score_detail,
     calc_target_ise_scores_by_full,
     classify_question_type,
@@ -168,6 +169,90 @@ def main() -> None:
     assert abs(sum(aw_all[10:12]) - 2.25) <= 0.02
     assert [s["awarded_score"] for s in summary][:2] == [3.0, 4.5]
     print("section granularity & allocation: OK")
+
+    # 听力做得好：上海卷按 1 分 / 1.5 分题分档，缺口留给口语大题
+    listen_questions = [
+        Question(f"sa-{i}", "Section A", 0, 1.0, "choose", "听短对话选答案", ["A", "B"])
+        for i in range(6)
+    ] + [
+        Question(f"sb-{i}", "Section B", 1, 1.5, "choose", "听长对话选答案", ["A", "B", "C"])
+        for i in range(4)
+    ] + [
+        Question(f"pic-{i}", "图片描述", 2, 1.5, "read_sentence", "图片描述", [])
+        for i in range(2)
+    ]
+    listen_points = [q.point for q in listen_questions]
+    listen_flags = [
+        classify_question_type(q.category, q.type_name, q.options)[1] for q in listen_questions
+    ]
+    listen_total = round2(sum(listen_points))
+    assert listen_total == 15.0
+
+    for rate, expected_loss, expected_listening in (
+        (95.0, 0.0, 12.0),
+        (88.0, 1.0, 11.0),
+        (82.0, 1.5, 10.5),
+        (72.0, 2.5, 9.5),
+    ):
+        target = round2(listen_total * rate / 100.0)
+        ise_l, aw_l, info = allocate_with_listening_bias(
+            questions=listen_questions,
+            full_points=listen_points,
+            objective_flags=listen_flags,
+            target_total=target,
+            target_rate_percent=rate,
+            is_shanghai=True,
+            seed=11,
+        )
+        assert info["applied"] is True and info["sections"] == ["Section A", "Section B"], info
+        assert info["loss_points"] == expected_loss, (rate, info)
+        assert info["score"] == expected_listening, (rate, info)
+        assert len(info["lost_orders"]) in ((0,) if not expected_loss else (1, 2)), info
+        # 口语题官方档位是 0.125 分，剩余目标只能落到最近档位（误差 ≤ 0.125）
+        assert abs(round2(sum(aw_l)) - target) <= 0.13, (rate, aw_l, target)
+        assert all(aw_l[i] in (0.0, listen_points[i]) for i in range(10)), aw_l
+
+    # 目标分低到听力保不住时，缺口只能落回听力，总分仍向目标收敛
+    low_target = 7.5
+    _, aw_low, info_low = allocate_with_listening_bias(
+        questions=listen_questions,
+        full_points=listen_points,
+        objective_flags=listen_flags,
+        target_total=low_target,
+        target_rate_percent=50.0,
+        is_shanghai=True,
+        seed=11,
+    )
+    assert info_low["applied"] is True and info_low["loss_points"] > 2.5, info_low
+    assert abs(round2(sum(aw_low)) - low_target) <= 0.13, aw_low
+
+    # 非上海卷：统一只错一道听力题（随机）
+    plain_questions = [
+        Question(f"lc-{i}", "听后选择", 0, 1.0, "choose", "听后选择", ["A", "B"])
+        for i in range(5)
+    ] + [
+        Question(f"la-{i}", "听后回答", 1, 2.5, "read_sentence", "听后回答", [])
+        for i in range(4)
+    ]
+    plain_points = [q.point for q in plain_questions]
+    plain_flags = [
+        classify_question_type(q.category, q.type_name, q.options)[1] for q in plain_questions
+    ]
+    plain_target = round2(sum(plain_points) * 0.8)
+    _, aw_plain, info_plain = allocate_with_listening_bias(
+        questions=plain_questions,
+        full_points=plain_points,
+        objective_flags=plain_flags,
+        target_total=plain_target,
+        target_rate_percent=80.0,
+        is_shanghai=False,
+        seed=5,
+    )
+    assert info_plain["sections"] == ["听后选择"], info_plain
+    assert len(info_plain["lost_orders"]) == 1 and info_plain["lost_orders"][0] <= 5, info_plain
+    assert info_plain["loss_points"] == 1.0 and info_plain["score"] == 4.0, info_plain
+    assert abs(round2(sum(aw_plain)) - plain_target) <= 0.02, (aw_plain, plain_target)
+    print("listening bias: OK")
 
 
 if __name__ == "__main__":

@@ -1228,6 +1228,151 @@ def allocate_section_scores(
     return ise_scores, awarded_scores
 
 
+_LISTENING_SECTION_PATTERN = re.compile(r"听|section\s*[a-c]\b", re.I)
+# 上海卷听力两种分值：Section A 每题 1 分、Section B 每题 1.5 分
+_SHANGHAI_LISTENING_LOSS_LADDER = ((85.0, 1.0), (80.0, 1.5))
+_SHANGHAI_LISTENING_FLOOR_LOSSES = (1.0, 1.5)
+
+
+def is_listening_section_name(name: str) -> bool:
+    """听力大题：中文卷按「听」字样，上海卷按 Section A/B/C。"""
+    return bool(_LISTENING_SECTION_PATTERN.search(str(name or "")))
+
+
+def listening_loss_values(target_rate_percent: float, is_shanghai: bool) -> list[float]:
+    """「听力做得好」在给定总得分率下应扣掉的听力分值。"""
+    rate = float(target_rate_percent)
+    if rate >= 90.0 - 1e-9:
+        return []
+    if not is_shanghai:
+        return []
+    for threshold, loss in _SHANGHAI_LISTENING_LOSS_LADDER:
+        if rate >= threshold - 1e-9:
+            return [loss]
+    return list(_SHANGHAI_LISTENING_FLOOR_LOSSES)
+
+
+def _pick_point_candidate(
+    pool: list[int], points: list[float], wanted: float, rng: _JavaRandom
+) -> int:
+    """在 pool 里随机挑一道分值最接近 wanted 的题。"""
+    candidates = [index for index in pool if abs(points[index] - wanted) <= 0.01]
+    if not candidates:
+        gap = min(abs(points[index] - wanted) for index in pool)
+        candidates = [index for index in pool if abs(abs(points[index] - wanted) - gap) <= 1e-9]
+    return candidates[rng.next_int(len(candidates))]
+
+
+def allocate_with_listening_bias(
+    questions: list[Any],
+    full_points: list[float],
+    objective_flags: list[bool],
+    target_total: float,
+    target_rate_percent: float,
+    is_shanghai: bool,
+    seed: int,
+) -> tuple[list[float], list[float], dict]:
+    """按总分比例配分，但先把听力大题的失分固定在指定几道题上。
+
+    听力以外的题目按剩余目标分配；当目标分低到听力保不住时，缺口改由听力自己承担，
+    总分始终向 target_total 收敛。
+    """
+    count = len(full_points)
+    info: dict = {
+        "applied": False,
+        "sections": [],
+        "lost_orders": [],
+        "loss_points": 0.0,
+        "score": 0.0,
+        "max_score": 0.0,
+    }
+    if count <= 0:
+        return [], [], info
+
+    sections = group_questions_into_sections(questions, full_points, objective_flags)
+    named = [sec for sec in sections if is_listening_section_name(sec["name"])]
+    # 听力理解题优先取客观题大题；只有听完口头作答的卷子才退回带「听」字的口语大题
+    listening_sections = [sec for sec in named if sec["kind"] == "objective"] or named
+    listening_idx = [index for sec in listening_sections for index in sec["question_indices"]]
+    if not listening_idx:
+        ise_scores, awarded_scores = calc_target_ise_scores_by_full(
+            target_rate_percent, full_points, objective_flags, seed
+        )
+        ise_scores, awarded_scores = reconcile_ise_scores_to_target(
+            ise_scores, awarded_scores, full_points, target_total, objective_flags
+        )
+        return ise_scores, awarded_scores, info
+
+    rng = _JavaRandom(seed)
+    points = [max(0.0, float(point)) for point in full_points]
+    listening_set = set(listening_idx)
+    rest_idx = [index for index in range(count) if index not in listening_set]
+
+    losses: list[int] = []
+    if target_rate_percent >= 90.0 - 1e-9:
+        pass
+    elif is_shanghai:
+        for wanted in listening_loss_values(target_rate_percent, True):
+            pool = [index for index in listening_idx if index not in losses]
+            if not pool:
+                break
+            losses.append(_pick_point_candidate(pool, points, wanted, rng))
+    else:
+        losses.append(listening_idx[rng.next_int(len(listening_idx))])
+
+    ise_scores = [0.0] * count
+    awarded_scores = [0.0] * count
+    for index in listening_idx:
+        if index in losses:
+            continue
+        ise_scores[index] = 5.0
+        awarded_scores[index] = round2(points[index])
+
+    listening_awarded = round2(sum(awarded_scores[index] for index in listening_idx))
+    listening_full = round2(sum(points[index] for index in listening_idx))
+    rest_target = round2(float(target_total) - listening_awarded)
+    rest_full = round2(sum(points[index] for index in rest_idx))
+    rest_flags = [bool(objective_flags[index]) for index in rest_idx]
+    rest_points = [points[index] for index in rest_idx]
+
+    if rest_idx and rest_full > 0.0 and rest_target >= -1e-9:
+        if rest_target <= 1e-9:
+            rest_ise = [0.0] * len(rest_idx)
+            rest_aw = [0.0] * len(rest_idx)
+        else:
+            rest_ise, rest_aw = allocate_section_scores(
+                rest_target, rest_points, rest_flags, seed
+            )
+        for position, index in enumerate(rest_idx):
+            ise_scores[index] = rest_ise[position]
+            awarded_scores[index] = rest_aw[position]
+    else:
+        # 目标分低于「听力保底」下限：其余题目清零，缺口只能落在听力上
+        listening_points = [points[index] for index in listening_idx]
+        listening_flags = [bool(objective_flags[index]) for index in listening_idx]
+        listening_ise, listening_aw = allocate_section_scores(
+            float(target_total), listening_points, listening_flags, seed
+        )
+        for position, index in enumerate(listening_idx):
+            ise_scores[index] = listening_ise[position]
+            awarded_scores[index] = listening_aw[position]
+        losses = [
+            index for index in listening_idx if awarded_scores[index] < points[index] - 1e-9
+        ]
+
+    info.update(
+        {
+            "applied": True,
+            "sections": [sec["name"] for sec in listening_sections],
+            "lost_orders": [index + 1 for index in sorted(losses)],
+            "loss_points": round2(sum(points[index] for index in losses)),
+            "score": round2(sum(awarded_scores[index] for index in listening_idx)),
+            "max_score": listening_full,
+        }
+    )
+    return ise_scores, awarded_scores, info
+
+
 def allocate_by_section_targets(
     questions: list[Any],
     section_targets: list[dict],

@@ -903,6 +903,448 @@ def test_sync_dialog_options_and_sync_only():
     print("test_sync_dialog_options_and_sync_only OK")
 
 
+def test_oidc_one_time_gate_and_backchannel_logout():
+    import json
+    from unittest import mock
+    from urllib.parse import parse_qs, urlparse
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi.testclient import TestClient
+    import jwt as pyjwt
+    from ets100 import auth
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = json.loads(pyjwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    public_jwk["kid"] = "test-kid-1"
+    public_jwk["use"] = "sig"
+    public_jwk["alg"] = "RS256"
+
+    issuer = "https://idp.example.com"
+    client_id = "example-client"
+    sid_tab1 = "oidc-tab-one-1234"
+    sid_tab2 = "oidc-tab-two-5678"
+
+    import tempfile
+    env_patch = {
+        "ETSCAPER_OIDC_ENABLED": "1",
+        "ETSCAPER_OIDC_ISSUER": issuer,
+        "ETSCAPER_OIDC_CLIENT_ID": client_id,
+        "ETSCAPER_OIDC_CLIENT_SECRET": "{{SECRET_h6j7q41c}}",
+        "ETSCAPER_OIDC_PROVIDER_NAME": "Example SSO",
+        "ETSCAPER_PUBLIC_URL": "https://app.example.com",
+        "ETSCAPER_BINDINGS_DIR": tempfile.mkdtemp(prefix="etscaper-test-bindings-"),
+    }
+
+    # Verify default OIDC disabled even when issuer/client_id are present
+    with mock.patch.dict(
+        os.environ,
+        {
+            "ETSCAPER_OIDC_ENABLED": "",
+            "ETSCAPER_OIDC_ISSUER": issuer,
+            "ETSCAPER_OIDC_CLIENT_ID": client_id,
+        },
+    ):
+        assert app_module._oidc_enabled() is False
+
+    with mock.patch.dict(os.environ, env_patch):
+        app_module._oidc_pending_states.clear()
+        app_module._oidc_inflight.clear()
+        app_module._oidc_callback_cache.clear()
+        app_module._oidc_tickets.clear()
+        app_module._jwks_cache.update({"keys": [], "fetched_at": 0.0, "uri": ""})
+        app_module._discovery_cache.update({"meta": None, "fetched_at": 0.0, "issuer": ""})
+
+        c = TestClient(app_module.app)
+
+        # 1. Fresh session is blocked by OIDC gate and renders button without auto-redirect
+        st0 = c.get("/api/state", headers={"X-Session-Id": sid_tab1})
+        assert st0.status_code == 200
+        assert st0.json()["oidc_required"] is True
+        assert st0.json()["oidc_authenticated"] is False
+        assert st0.json()["oidc_provider_name"] == "Example SSO"
+        assert "ets_sid" not in st0.cookies
+
+        blocked_sync = c.post("/api/sync", json={}, headers={"X-Session-Id": sid_tab1})
+        assert blocked_sync.status_code == 401
+
+        # 2. Initiate OIDC PKCE login via discovery
+        def fake_httpx_get_discovery(url, headers=None, timeout=None):
+            if url == f"{issuer}/.well-known/openid-configuration":
+                return FakeResp(
+                    200,
+                    {
+                        "issuer": issuer,
+                        "authorization_endpoint": f"{issuer}/oauth/authorize",
+                        "token_endpoint": f"{issuer}/oauth/token",
+                        "userinfo_endpoint": f"{issuer}/oauth/userinfo",
+                        "jwks_uri": f"{issuer}/.well-known/jwks.json",
+                    },
+                )
+            if url == f"{issuer}/.well-known/jwks.json":
+                return FakeResp(200, {"keys": [public_jwk]})
+            if url == f"{issuer}/oauth/userinfo":
+                assert headers["Authorization"] == "Bearer at_mock_123"
+                return FakeResp(
+                    200,
+                    {
+                        "sub": "user_001",
+                        "name": "Tester",
+                        "username": "tester",
+                        "email": "tester@example.com",
+                    },
+                )
+            raise AssertionError(f"Unexpected GET {url}")
+
+        class FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise RuntimeError(f"HTTP {self.status_code}")
+
+        with mock.patch.object(app_module.httpx, "get", side_effect=fake_httpx_get_discovery):
+            login_redir = c.get("/api/oidc/login", follow_redirects=False)
+            assert login_redir.status_code == 302
+            auth_url = urlparse(login_redir.headers["location"])
+            qs = parse_qs(auth_url.query)
+            assert qs["client_id"] == [client_id]
+            assert qs["code_challenge_method"] == ["S256"]
+            state_val = qs["state"][0]
+
+        now_sec = int(time.time())
+        id_token = pyjwt.encode(
+            {
+                "iss": issuer,
+                "aud": client_id,
+                "sub": "user_001",
+                "name": "Tester",
+                "username": "tester",
+                "email": "tester@example.com",
+                "iat": now_sec,
+                "exp": now_sec + 300,
+            },
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "test-kid-1"},
+        )
+
+        def fake_httpx_post(url, data=None, headers=None, timeout=None):
+            assert url == f"{issuer}/oauth/token"
+            assert data["grant_type"] == "authorization_code"
+            assert data["client_id"] == client_id
+            assert data["client_secret"] == "{{SECRET_h6j7q41c}}"
+            return FakeResp(200, {"id_token": id_token, "access_token": "at_mock_123"})
+
+        with mock.patch.object(app_module.httpx, "post", side_effect=fake_httpx_post), mock.patch.object(
+            app_module.httpx, "get", side_effect=fake_httpx_get_discovery
+        ):
+            cb = c.get(
+                f"{app_module._OIDC_CALLBACK_PATH}?code=code_ok&state={state_val}",
+                follow_redirects=False,
+            )
+            assert cb.status_code == 302
+            assert "ets_sid" not in cb.cookies
+            loc = cb.headers["location"]
+            assert loc.startswith("/#oidc_ticket=")
+            ticket = loc.split("oidc_ticket=", 1)[1]
+
+            # Duplicate mobile prefetch/retry callback BEFORE ticket is claimed returns same ticket without re-exchanging code
+            cb_dup = c.get(
+                f"{app_module._OIDC_CALLBACK_PATH}?code=code_ok&state={state_val}",
+                follow_redirects=False,
+            )
+            assert cb_dup.status_code == 302
+            assert cb_dup.headers["location"] == f"/#oidc_ticket={ticket}"
+
+            # Wrong code for same state must fail
+            cb_bad = c.get(
+                f"{app_module._OIDC_CALLBACK_PATH}?code=wrong_code&state={state_val}",
+                follow_redirects=False,
+            )
+            assert cb_bad.status_code == 302
+            assert cb_bad.headers["location"] == "/#oidc_error=invalid_or_expired_state"
+
+            # 3. Claim ticket into Tab 1 in-memory session; replay or Tab 2 must fail
+            claim = c.post(
+                "/api/oidc/claim",
+                json={"ticket": ticket},
+                headers={"X-Session-Id": sid_tab1},
+            )
+            assert claim.status_code == 200
+            assert claim.json()["oidc_user"]["username"] == "tester"
+
+            # Callback replay AFTER ticket was claimed must fail
+            cb_after_claim = c.get(
+                f"{app_module._OIDC_CALLBACK_PATH}?code=code_ok&state={state_val}",
+                follow_redirects=False,
+            )
+            assert cb_after_claim.status_code == 302
+            assert cb_after_claim.headers["location"] == "/#oidc_error=invalid_or_expired_state"
+
+            replay = c.post(
+                "/api/oidc/claim",
+                json={"ticket": ticket},
+                headers={"X-Session-Id": sid_tab2},
+            )
+            assert replay.status_code == 401
+
+            # Tab 2 (simulated refresh) remains unauthenticated (zero persistence!)
+            st_tab2 = c.get("/api/state", headers={"X-Session-Id": sid_tab2}).json()
+            assert st_tab2["oidc_authenticated"] is False
+
+            # 4. ETS login succeeds WITHOUT site_password once OIDC is verified, and remembers encrypted binding
+            with mock.patch.object(auth, "login_with_fallback", return_value="ets_tok"), mock.patch.object(
+                auth,
+                "get_ecard_selection",
+                return_value={
+                    "parent_account_id": "p1",
+                    "selected": {"id": "e1", "parent_id": "p1"},
+                    "accounts": [{"id": "e1", "parent_id": "p1"}],
+                },
+            ):
+                ets_login = c.post(
+                    "/api/login",
+                    json={"phone": "18800000001", "password": "{{SECRET_04r100l6}}"},
+                    headers={"X-Session-Id": sid_tab1},
+                )
+                assert ets_login.status_code == 200
+                assert ets_login.json()["ets_bound"] is True
+
+            # 4b. A subsequent OIDC login in a brand-new tab automatically restores the bound ETS account
+            with mock.patch.object(app_module.httpx, "get", side_effect=fake_httpx_get_discovery):
+                lr2 = c.get("/api/oidc/login", follow_redirects=False)
+                st2 = parse_qs(urlparse(lr2.headers["location"]).query)["state"][0]
+            cb2 = c.get(
+                f"{app_module._OIDC_CALLBACK_PATH}?code=code_ok_2&state={st2}",
+                follow_redirects=False,
+            )
+            ticket2 = cb2.headers["location"].split("oidc_ticket=", 1)[1]
+            claim2 = c.post(
+                "/api/oidc/claim",
+                json={"ticket": ticket2},
+                headers={"X-Session-Id": sid_tab2},
+            )
+            assert claim2.status_code == 200
+            assert claim2.json()["ets_bound"] is True
+            st2_state = c.get("/api/state", headers={"X-Session-Id": sid_tab2}).json()
+            assert st2_state["logged_in"] is True
+            assert st2_state["phone"] == "18800000001"
+
+            # 4c. Unbinding removes persisted ETS binding
+            unbind_res = c.post("/api/ets/unbind", headers={"X-Session-Id": sid_tab2})
+            assert unbind_res.status_code == 200
+            st2_after_unbind = c.get("/api/state", headers={"X-Session-Id": sid_tab2}).json()
+            assert st2_after_unbind["oidc_authenticated"] is True
+            assert st2_after_unbind["logged_in"] is False
+
+            # 5. Back-Channel Logout revokes Tab 1 OIDC + ETS session immediately
+            logout_jwt = pyjwt.encode(
+                {
+                    "iss": issuer,
+                    "aud": client_id,
+                    "sub": "user_001",
+                    "events": {app_module.BACKCHANNEL_LOGOUT_EVENT_URI: {}},
+                    "iat": now_sec,
+                    "exp": now_sec + 120,
+                    "jti": "jti-1",
+                },
+                private_key,
+                algorithm="RS256",
+                headers={"kid": "test-kid-1", "typ": "logout+jwt"},
+            )
+            bcl = c.post(
+                "/api/auth/backchannel-logout",
+                data={"logout_token": logout_jwt},
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            assert bcl.status_code == 200
+
+            st_after = c.get("/api/state", headers={"X-Session-Id": sid_tab1}).json()
+            assert st_after["oidc_authenticated"] is False
+            assert st_after["logged_in"] is False
+
+        app_module._sessions.pop(sid_tab1, None)
+        app_module._sessions.pop(sid_tab2, None)
+        shutil.rmtree(env_patch["ETSCAPER_BINDINGS_DIR"], ignore_errors=True)
+    print("test_oidc_one_time_gate_and_backchannel_logout OK")
+
+
+def test_default_ecard_highest_grade_and_manual_switch():
+    """登录默认选最高年级学生卡；只有今天手动切过的卡才会被沿用。"""
+    from unittest import mock
+    from ets100 import auth, client as ets_client
+
+    c = _client()
+    sid = "test-sess-ecard"
+    accounts_body = {
+        "0": {"id": "ec-1", "parent_id": "p-1", "name": "上海高一", "grade": "高一",
+              "status": "0", "mobile_status": "1", "out_of_date": "0", "class_id": "c1"},
+        "1": {"id": "ec-2", "parent_id": "p-2", "name": "上海高三", "grade": "高三",
+              "status": "0", "mobile_status": "1", "out_of_date": "0", "class_id": "c2"},
+        "2": {"id": "ec-3", "parent_id": "p-3", "name": "上海高二", "grade": "高二",
+              "status": "0", "mobile_status": "1", "out_of_date": "0", "class_id": "c3"},
+    }
+
+    def fake_post(route, params, **kwargs):
+        assert route == "m/ecard/list", route
+        return accounts_body
+
+    def login():
+        return c.post(
+            "/api/login",
+            json={
+                "phone": "1880000007",
+                "password": "pw",
+                "site_password": app_module.SITE_PASSWORD,
+            },
+            headers={"X-Session-Id": sid},
+        )
+
+    try:
+        with mock.patch.object(
+            auth, "login_with_fallback", return_value="tok-ecard"
+        ), mock.patch.object(ets_client, "post", side_effect=fake_post):
+            assert login().json()["selected"]["id"] == "ec-2", "默认应选最高年级"
+            sess = app_module._get_or_create_session(sid)
+            assert sess.state.selected_ecard_id == "ec-2"
+            assert sess.state.parent_account_id == "p-2"
+
+            switched = c.post(
+                "/api/select-account",
+                json={"ecard_id": "ec-1"},
+                headers={"X-Session-Id": sid},
+            )
+            assert switched.status_code == 200, switched.text
+            assert sess.state.ecard_switch_id == "ec-1"
+            assert auth.manual_switch_is_today(sess.state.ecard_switch_at)
+            assert login().json()["selected"]["id"] == "ec-1", "今天手动切过的卡应沿用"
+
+            sess.state.ecard_switch_at = time.time() - 86400
+            assert login().json()["selected"]["id"] == "ec-2", "隔天应回到最高年级"
+
+        assert auth.grade_rank("高三") == 12 and auth.grade_rank("初一") == 7
+        assert auth.grade_rank("六年级") == 6 and auth.grade_rank("十一年级") == 11
+        assert auth.grade_rank("Grade 9") == 9 and auth.grade_rank("") == -1
+        print("test_default_ecard_highest_grade_and_manual_switch OK")
+    finally:
+        app_module._sessions.pop(sid, None)
+
+
+def test_listening_strong_auto():
+    """「听力做得好」：上海卷 80% 档只错一道 1.5 分听力题，总分仍落在目标比例上。"""
+    from unittest import mock
+    from ets100 import auth, client as ets_client, paper
+
+    c = _client()
+    sid = "test-sess-listening-strong"
+    sess = app_module._get_or_create_session(sid)
+    sess.state = auth.AuthState(
+        phone="1880000008",
+        password="secret",
+        token="tok-listening",
+        parent_account_id="parent-listening",
+        selected_ecard_id="ecard-listening",
+        accounts=[{"id": "ecard-listening", "parent_id": "parent-listening", "name": "听力同学"}],
+    )
+    hw = {"id": "hw-listening-1", "name": "上海听力测试卷", "total_point": 15.0, "engine_area": "shanghai"}
+    sess.homework_cache[hw["id"]] = hw
+
+    def choose_q(order, caption, point, entity):
+        return paper.Question(
+            order=order, section_order=0, section_caption=caption, type_name=caption,
+            question_text=f"Q{order + 1}", category="choose", point=point,
+            options=["A. 1", "B. 2"], entity_id=entity, sub_order=order,
+            choose="A", is_choose=True,
+        )
+
+    questions = [choose_q(index, "Section A", 1.0, "e1") for index in range(4)]
+    questions += [choose_q(index + 4, "Section B", 1.5, "e2") for index in range(4)]
+    questions += [
+        paper.Question(
+            order=8 + index, section_order=2, section_caption="简述和回答", type_name="简述和回答",
+            question_text="Describe it.", category="read_sentence", point=2.5, options=[],
+            entity_id="e3", sub_order=index, tts_text="Describe it.", is_oral=True,
+        )
+        for index in range(2)
+    ]
+    fake_paper = paper.Paper(questions=questions, total_score=15.0, region="")
+
+    posted_calls: list[tuple[str, dict]] = []
+
+    def fake_post(route, params, **kwargs):
+        posted_calls.append((route, dict(params)))
+        if route == "g/homework/checkstart":
+            return {"resource_id": "58"}
+        if route == "m/homework/info":
+            return {"total_point": 15.0, "score": [], "use_time": params.get("use_time", 0), "point": 12.0}
+        if route == "m/file/pre-upload":
+            return {"id": "f1"}
+        if route == "system/oss-config":
+            return {
+                "host": "https://oss.example.com", "dir": "d/", "accessid": "a",
+                "policy": "p", "signature": "s", "callback": "",
+            }
+        return {}
+
+    try:
+        with mock.patch.object(
+            engine.AutoCompleteEngine, "download_paper", return_value=fake_paper
+        ), mock.patch.object(
+            ets_client, "post", side_effect=fake_post
+        ), mock.patch.object(
+            ets_client, "oss_upload_form", return_value="https://oss.example.com/d/f1"
+        ), mock.patch.object(
+            engine.AutoCompleteEngine, "probe_official_res", return_value=None
+        ):
+            resp = c.post(
+                "/api/auto",
+                json={
+                    "homework_id": hw["id"],
+                    "ratio": 0.8,
+                    "tts": False,
+                    "score_mode": "ratio",
+                    "listening_strong": True,
+                },
+                headers={"X-Session-Id": sid},
+            )
+            assert resp.status_code == 200, resp.text
+            task_id = resp.json()["task_id"]
+
+            deadline = time.time() + 5
+            done_task = None
+            while time.time() < deadline:
+                t = c.get(f"/api/task?task_id={task_id}", headers={"X-Session-Id": sid}).json()
+                if t["state"] in ("done", "error", "stopped"):
+                    done_task = t
+                    break
+                time.sleep(0.02)
+            assert done_task and done_task["state"] == "done", done_task
+            res = done_task["result"]
+            assert res["listening"]["applied"] is True
+            assert res["listening"]["loss_points"] == 1.5, res["listening"]
+            sections = {item["name"]: item for item in res["section_results"]}
+            assert sections["Section A"]["awarded_score"] == 4.0
+            assert sections["Section B"]["awarded_score"] == 4.5
+            assert abs(sections["简述和回答"]["awarded_score"] - 3.5) <= 0.02
+            assert res["score"] == 12.0, res
+            lost = [row for row in res["question_results"] if row["awarded_score"] == 0.0]
+            assert len(lost) == 1 and lost[0]["max_score"] == 1.5, lost
+            print("test_listening_strong_auto OK")
+    finally:
+        app_module._sessions.pop(sid, None)
+        with app_module._lock:
+            for tid in [
+                tid
+                for tid, task in list(app_module.task_store.items())
+                if task.get("session_id") == sid
+            ]:
+                app_module.task_store.pop(tid, None)
+
+
 def main():
     cases = [
         test_index_and_state,
@@ -917,6 +1359,9 @@ def main():
         test_site_password_and_no_persistence,
         test_custom_auto_duration_and_section_scores,
         test_sync_dialog_options_and_sync_only,
+        test_oidc_one_time_gate_and_backchannel_logout,
+        test_default_ecard_highest_grade_and_manual_switch,
+        test_listening_strong_auto,
     ]
     for case in cases:
         # 全局解析缓存跨用例存活，必须先清干净，否则「已解析/待解析」的判断会串

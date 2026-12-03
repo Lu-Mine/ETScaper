@@ -9,9 +9,11 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import string
 import threading
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import client
@@ -90,6 +92,9 @@ class AuthState:
     password: str = ""
     selected_ecard_id: str = ""
     accounts: list[dict] = field(default_factory=list)
+    # 手动切卡记录：登录时只有「今天」手动换过才沿用，否则回到最高年级
+    ecard_switch_id: str = ""
+    ecard_switch_at: float = 0.0
 
     @classmethod
     def load(cls, path: str) -> "AuthState":
@@ -240,8 +245,126 @@ def login_with_fallback(
 # 父账户（ecard）
 # ---------------------------------------------------------------------------
 
+_CST = timezone(timedelta(hours=8))
+_CN_DIGITS = {
+    "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+_STAGE_OFFSETS = (("小", 0), ("初", 6), ("高", 9))
+_ECARD_FIELDS = (
+    "key", "id", "parent_id", "user_account_id", "name", "grade", "status",
+    "mobile_status", "out_of_date", "class_id", "class_name", "machine_code_status",
+)
 
-def get_ecard_selection(token: str, preferred_account_id: str | None = None) -> dict:
+
+def _cn_number(text: str) -> int | None:
+    """「三」「十」「十二」「二十三」→ 整数；认不出返回 None。"""
+    if not text:
+        return None
+    if "十" not in text:
+        return _CN_DIGITS.get(text) if len(text) == 1 else None
+    head, _, tail = text.partition("十")
+    if head and head not in _CN_DIGITS:
+        return None
+    if tail and tail not in _CN_DIGITS:
+        return None
+    return (_CN_DIGITS.get(head, 1) if head else 1) * 10 + (_CN_DIGITS.get(tail, 0) if tail else 0)
+
+
+def grade_rank(value: str) -> int:
+    """年级折成 1–12 的序数（小一 1 … 高三 12），认不出返回 -1。"""
+    text = str(value or "").strip()
+    if not text:
+        return -1
+    match = re.search(r"\d+", text)
+    if match:
+        year = int(match.group())
+    else:
+        match = re.search(r"[零〇一二两三四五六七八九十]+", text)
+        year = _cn_number(match.group()) if match else None
+    if not year:
+        return -1
+    for prefix, offset in _STAGE_OFFSETS:
+        if prefix in text:
+            return offset + year
+    return year
+
+
+def manual_switch_is_today(timestamp: float) -> bool:
+    try:
+        stamp = float(timestamp or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if stamp <= 0.0:
+        return False
+    try:
+        return datetime.fromtimestamp(stamp, _CST).date() == datetime.now(_CST).date()
+    except (OverflowError, OSError, ValueError):
+        return False
+
+
+def accounts_from_dicts(items: list[dict] | None) -> list[EcardAccount]:
+    accounts: list[EcardAccount] = []
+    for item in items or []:
+        if isinstance(item, dict):
+            accounts.append(
+                EcardAccount(**{name: str(item.get(name) or "") for name in _ECARD_FIELDS})
+            )
+    return accounts
+
+
+def _account_rank(account: EcardAccount) -> int:
+    return max(grade_rank(account.grade), grade_rank(account.name))
+
+
+def pick_default_account(accounts: list[EcardAccount]) -> EcardAccount | None:
+    """最高年级的学生卡；有效卡优先，年级相同时保持接口顺序。"""
+    if not accounts:
+        return None
+    valid = [account for account in accounts if account.is_valid]
+    pool = valid or accounts
+    best, best_rank = pool[0], _account_rank(pool[0])
+    for account in pool[1:]:
+        rank = _account_rank(account)
+        if rank > best_rank:
+            best, best_rank = account, rank
+    return best
+
+
+def select_account(
+    accounts: list[EcardAccount],
+    manual_id: str = "",
+    manual_switch_at: float = 0.0,
+) -> EcardAccount | None:
+    """今天手动换过卡就沿用那张，否则回到最高年级。"""
+    if manual_id and manual_switch_is_today(manual_switch_at):
+        hit = next((account for account in accounts if account.id == str(manual_id)), None)
+        if hit is not None:
+            return hit
+    return pick_default_account(accounts)
+
+
+def apply_default_account(state: AuthState) -> bool:
+    """不触网地把会话切回默认学生卡；确有切换时返回 True。"""
+    target = select_account(
+        accounts_from_dicts(state.accounts), state.ecard_switch_id, state.ecard_switch_at
+    )
+    if target is None or not target.parent_id:
+        return False
+    changed = (
+        target.id != state.selected_ecard_id
+        or target.parent_id != state.parent_account_id
+    )
+    state.selected_ecard_id = target.id
+    state.parent_account_id = target.parent_id
+    return changed
+
+
+def get_ecard_selection(
+    token: str,
+    manual_id: str = "",
+    manual_switch_at: float = 0.0,
+) -> dict:
     """POST /m/ecard/list，返回 {parent_account_id, selected, accounts}。"""
     body = client.post(
         "m/ecard/list",
@@ -279,15 +402,7 @@ def get_ecard_selection(token: str, preferred_account_id: str | None = None) -> 
     if not accounts:
         raise Ets100Error("未找到任何 e 听说账号信息（ecard/list 为空）")
 
-    selected: EcardAccount | None = None
-    if preferred_account_id:
-        selected = next(
-            (a for a in accounts if a.id == preferred_account_id and a.is_valid), None
-        )
-    if selected is None:
-        selected = next((a for a in accounts if a.is_valid), None)
-    if selected is None:
-        selected = accounts[0]
+    selected = select_account(accounts, manual_id, manual_switch_at) or accounts[0]
 
     if not selected.parent_id:
         raise Ets100Error("账户信息里缺少 parent_id")

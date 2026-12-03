@@ -1,4 +1,6 @@
 fastapi>=0.110
 uvicorn>=0.27
 requests>=2.31
+httpx>=0.27
+PyJWT[crypto]>=2.8
 edge-tts>=7.0

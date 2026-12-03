@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import OrderedDict
 from datetime import datetime
@@ -23,6 +24,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import threading
@@ -30,9 +32,13 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from typing import Any, Callable
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from cryptography.fernet import Fernet, InvalidToken
+import httpx
+import jwt
 from pydantic import BaseModel
 
 from ets100 import auth, client, engine, scoring
@@ -41,6 +47,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(BASE_DIR, "session.json")
 SESSIONS_DIR = os.path.join(BASE_DIR, "sessions")
 FRONTEND = os.path.join(os.path.dirname(BASE_DIR), "frontend", "index.html")
+FRONTEND_ICON = os.path.join(os.path.dirname(BASE_DIR), "frontend", "icon.svg")
 
 SESSION_COOKIE = "ets_sid"
 DEFAULT_SID = "default"
@@ -52,6 +59,267 @@ else:
     # 不内置默认口令：未配置时每次启动生成临时密码并打印到控制台
     SITE_PASSWORD = os.urandom(9).hex()
     print(f"[ETScape] 未设置 ETSCAPER_SITE_PASSWORD，本次运行临时密码：{SITE_PASSWORD}")
+
+BACKCHANNEL_LOGOUT_EVENT_URI = "http://schemas.openid.net/event/backchannel-logout"
+_OIDC_STATE_TTL_SEC = 900.0
+_OIDC_TICKET_TTL_SEC = 30.0
+_JWKS_CACHE_TTL_SEC = 300.0
+_DISCOVERY_CACHE_TTL_SEC = 600.0
+_OIDC_CALLBACK_PATH = (
+    os.environ.get("ETSCAPER_OIDC_CALLBACK_PATH") or "/api/oidc/callback"
+).strip() or "/api/oidc/callback"
+if not _OIDC_CALLBACK_PATH.startswith("/"):
+    _OIDC_CALLBACK_PATH = "/" + _OIDC_CALLBACK_PATH
+
+_oidc_lock = threading.Lock()
+_oidc_pending_states: dict[str, dict[str, Any]] = {}
+_oidc_inflight: dict[str, dict[str, Any]] = {}
+_oidc_callback_cache: dict[str, dict[str, Any]] = {}
+_oidc_tickets: dict[str, dict[str, Any]] = {}
+_jwks_cache: dict[str, Any] = {"keys": [], "fetched_at": 0.0, "uri": ""}
+_discovery_cache: dict[str, Any] = {"meta": None, "fetched_at": 0.0, "issuer": ""}
+
+
+def _oidc_issuer() -> str:
+    return (os.environ.get("ETSCAPER_OIDC_ISSUER") or "").strip().rstrip("/")
+
+
+def _oidc_client_id() -> str:
+    return (os.environ.get("ETSCAPER_OIDC_CLIENT_ID") or "").strip()
+
+
+def _oidc_client_secret() -> str:
+    return (os.environ.get("ETSCAPER_OIDC_CLIENT_SECRET") or "").strip()
+
+
+def _oidc_provider_name() -> str:
+    return (os.environ.get("ETSCAPER_OIDC_PROVIDER_NAME") or "SSO").strip() or "SSO"
+
+
+def _icp_beian() -> str:
+    return (os.environ.get("ETSCAPER_ICP_BEIAN") or "").strip()
+
+
+def _oidc_scopes() -> str:
+    return (os.environ.get("ETSCAPER_OIDC_SCOPES") or "openid profile email").strip()
+
+
+def _oidc_enabled() -> bool:
+    flag = (os.environ.get("ETSCAPER_OIDC_ENABLED") or "").strip().lower()
+    if flag not in ("1", "true", "yes"):
+        return False
+    return bool(_oidc_issuer() and _oidc_client_id())
+
+
+def _bindings_dir() -> str:
+    return (
+        os.environ.get("ETSCAPER_BINDINGS_DIR")
+        or os.path.join(os.path.dirname(BASE_DIR), "data", "bindings")
+    ).strip()
+
+
+def _binding_fernet() -> Fernet | None:
+    secret = (
+        os.environ.get("ETSCAPER_BINDING_SECRET")
+        or os.environ.get("ETSCAPER_OIDC_CLIENT_SECRET")
+        or ""
+    ).strip()
+    if not secret:
+        return None
+    key = base64.urlsafe_b64encode(
+        hashlib.sha256(f"etscaper-ets-binding:{secret}".encode("utf-8")).digest()
+    )
+    return Fernet(key)
+
+
+def _binding_path(sub: str) -> str:
+    digest = hashlib.sha256(sub.encode("utf-8")).hexdigest()
+    return os.path.join(_bindings_dir(), f"{digest}.enc")
+
+
+def _save_oidc_binding(sub: str, st: auth.AuthState) -> None:
+    if not _oidc_enabled() or not sub:
+        return
+    fernet = _binding_fernet()
+    if fernet is None:
+        return
+    if not (st.token and st.parent_account_id and st.phone and st.password):
+        return
+    payload = {
+        "phone": st.phone,
+        "password": st.password,
+        "token": st.token,
+        "parent_account_id": st.parent_account_id,
+        "selected_ecard_id": st.selected_ecard_id,
+        "ecard_switch_id": st.ecard_switch_id,
+        "ecard_switch_at": st.ecard_switch_at,
+        "accounts": st.accounts or [],
+        "device_code": st.device_code or auth.generate_device_code(),
+        "updated_at": time.time(),
+    }
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    encrypted = fernet.encrypt(raw)
+    bdir = _bindings_dir()
+    os.makedirs(bdir, exist_ok=True)
+    target = _binding_path(sub)
+    tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(encrypted)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+
+
+def _load_oidc_binding(sub: str) -> auth.AuthState | None:
+    if not _oidc_enabled() or not sub:
+        return None
+    fernet = _binding_fernet()
+    if fernet is None:
+        return None
+    target = _binding_path(sub)
+    if not os.path.exists(target):
+        return None
+    try:
+        with open(target, "rb") as fh:
+            encrypted = fh.read()
+        data = json.loads(fernet.decrypt(encrypted).decode("utf-8"))
+        if not isinstance(data, dict) or not data.get("token") or not data.get("parent_account_id"):
+            return None
+        return auth.AuthState(
+            phone=str(data.get("phone") or ""),
+            password=str(data.get("password") or ""),
+            token=str(data.get("token") or ""),
+            parent_account_id=str(data.get("parent_account_id") or ""),
+            selected_ecard_id=str(data.get("selected_ecard_id") or ""),
+            ecard_switch_id=str(data.get("ecard_switch_id") or ""),
+            ecard_switch_at=float(data.get("ecard_switch_at") or 0.0),
+            accounts=list(data.get("accounts") or []),
+            device_code=str(data.get("device_code") or auth.generate_device_code()),
+        )
+    except (OSError, ValueError, InvalidToken):
+        return None
+
+
+def _delete_oidc_binding(sub: str) -> None:
+    if not sub:
+        return
+    target = _binding_path(sub)
+    if os.path.exists(target):
+        try:
+            os.remove(target)
+        except OSError:
+            pass
+
+
+def _oidc_redirect_uri(request: Request | None = None) -> str:
+    configured = (os.environ.get("ETSCAPER_PUBLIC_URL") or "").strip().rstrip("/")
+    if configured:
+        return f"{configured}{_OIDC_CALLBACK_PATH}"
+    if request is not None:
+        return f"{str(request.base_url).rstrip('/')}{_OIDC_CALLBACK_PATH}"
+    return _OIDC_CALLBACK_PATH
+
+
+def _prune_oidc_stores_locked(now: float) -> None:
+    expired_states = [
+        k for k, v in _oidc_pending_states.items() if now - v["created_at"] > _OIDC_STATE_TTL_SEC
+    ]
+    for k in expired_states:
+        _oidc_pending_states.pop(k, None)
+    expired_tickets = [
+        k for k, v in _oidc_tickets.items() if now - v["created_at"] > _OIDC_TICKET_TTL_SEC
+    ]
+    for k in expired_tickets:
+        _oidc_tickets.pop(k, None)
+    expired_callbacks = [
+        k
+        for k, v in _oidc_callback_cache.items()
+        if now - v["created_at"] > _OIDC_TICKET_TTL_SEC or v.get("ticket") not in _oidc_tickets
+    ]
+    for k in expired_callbacks:
+        _oidc_callback_cache.pop(k, None)
+
+
+def _get_oidc_discovery(force_refresh: bool = False) -> dict[str, Any]:
+    issuer = _oidc_issuer()
+    if not issuer:
+        raise ValueError("未配置 ETSCAPER_OIDC_ISSUER")
+    now = time.time()
+    with _oidc_lock:
+        if (
+            not force_refresh
+            and _discovery_cache["issuer"] == issuer
+            and isinstance(_discovery_cache["meta"], dict)
+            and (now - _discovery_cache["fetched_at"] < _DISCOVERY_CACHE_TTL_SEC)
+        ):
+            return dict(_discovery_cache["meta"])
+
+    resp = httpx.get(f"{issuer}/.well-known/openid-configuration", timeout=5.0)
+    resp.raise_for_status()
+    meta = resp.json()
+    if not isinstance(meta, dict):
+        raise ValueError("OIDC discovery 响应格式无效")
+    with _oidc_lock:
+        _discovery_cache["meta"] = meta
+        _discovery_cache["fetched_at"] = time.time()
+        _discovery_cache["issuer"] = issuer
+    return dict(meta)
+
+
+def _fetch_jwks(jwks_uri: str, force_refresh: bool = False) -> list[dict[str, Any]]:
+    now = time.time()
+    with _oidc_lock:
+        if (
+            not force_refresh
+            and _jwks_cache["uri"] == jwks_uri
+            and _jwks_cache["keys"]
+            and (now - _jwks_cache["fetched_at"] < _JWKS_CACHE_TTL_SEC)
+        ):
+            return list(_jwks_cache["keys"])
+
+    resp = httpx.get(jwks_uri, timeout=5.0)
+    resp.raise_for_status()
+    data = resp.json()
+    keys = data.get("keys") or []
+    if not isinstance(keys, list) or not keys:
+        raise ValueError("OIDC JWKS 响应为空")
+    with _oidc_lock:
+        _jwks_cache["keys"] = keys
+        _jwks_cache["fetched_at"] = time.time()
+        _jwks_cache["uri"] = jwks_uri
+    return list(keys)
+
+
+def _verify_oidc_jwt(token_str: str, expected_typ: str | None = None) -> dict[str, Any]:
+    meta = _get_oidc_discovery()
+    jwks_uri = str(meta.get("jwks_uri") or f"{_oidc_issuer()}/.well-known/jwks.json")
+    expected_issuer = str(meta.get("issuer") or _oidc_issuer())
+
+    header = jwt.get_unverified_header(token_str)
+    if expected_typ and header.get("typ") and header.get("typ") != expected_typ:
+        raise ValueError("Invalid JWT typ")
+
+    kid = header.get("kid")
+    alg = header.get("alg") or "RS256"
+    keys = _fetch_jwks(jwks_uri, force_refresh=False)
+    jwk_match = next((k for k in keys if not kid or k.get("kid") == kid), None)
+    if jwk_match is None:
+        keys = _fetch_jwks(jwks_uri, force_refresh=True)
+        jwk_match = next((k for k in keys if not kid or k.get("kid") == kid), None)
+    if jwk_match is None:
+        raise ValueError("未找到匹配的 JWKS 签名公钥")
+
+    public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(jwk_match))
+    return jwt.decode(
+        token_str,
+        key=public_key,
+        algorithms=[alg],
+        audience=_oidc_client_id(),
+        issuer=expected_issuer,
+    )
 
 app = FastAPI(title="e听说自动完成")
 
@@ -418,6 +686,8 @@ class UserSession:
     sid: str
     state: auth.AuthState
     state_path: str
+    oidc_user: dict[str, Any] | None = None
+    site_authenticated: bool = False
     homework_cache: dict[str, dict] = field(default_factory=dict)
     homework_lists: dict[str, list[dict]] = field(default_factory=dict)
     homework_synced_at: dict[str, float] = field(default_factory=dict)
@@ -474,6 +744,7 @@ def _resolve_session(
         sess = _get_or_create_session(candidate)
         if (
             response is not None
+            and not _oidc_enabled()
             and candidate != DEFAULT_SID
             and cookie_sid != candidate
         ):
@@ -491,7 +762,7 @@ def _resolve_session(
 
     new_sid = os.urandom(12).hex()
     sess = _get_or_create_session(new_sid)
-    if response is not None:
+    if response is not None and not _oidc_enabled():
         response.set_cookie(
             SESSION_COOKIE,
             new_sid,
@@ -499,6 +770,36 @@ def _resolve_session(
             samesite="lax",
         )
     return sess
+
+
+def _require_oidc_session(sess: UserSession, request: Request | None = None) -> None:
+    if _oidc_enabled():
+        if not sess.oidc_user:
+            h_sid = ((request.headers.get("x-session-id") or "") if request else "")[:10]
+            c_sid = ((request.cookies.get(SESSION_COOKIE) or "") if request else "")[:10]
+            print(
+                f"[ETScape][oidc] 401 OIDC_REQUIRED sid={sess.sid[:10]} header_sid={h_sid} cookie_sid={c_sid} total_sessions={len(_sessions)}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise HTTPException(
+                401,
+                detail={
+                    "code": "OIDC_REQUIRED",
+                    "message": "请先完成外部身份认证",
+                },
+            )
+        return
+
+    # 无外部认证模式下：允许通过 /api/site-auth 鉴权，或兼容离线测试预置的 ETS session/DEFAULT_SID
+    if not (sess.site_authenticated or sess.state.token or sess.sid == DEFAULT_SID):
+        raise HTTPException(
+            403,
+            detail={
+                "code": "SITE_AUTH_REQUIRED",
+                "message": "请先输入网站登录口令",
+            },
+        )
 
 
 def _account_key(sess: UserSession) -> str:
@@ -564,11 +865,20 @@ def _cancel_session_prefetch_locked(sess: UserSession, reason: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+class SiteAuthPayload(BaseModel):
+    site_password: str = ""
+
+
 class LoginPayload(BaseModel):
     phone: str
     password: str
     site_password: str = ""
     sms_code: str | None = None
+    remember_binding: bool = True
+
+
+class OidcClaimPayload(BaseModel):
+    ticket: str
 
 
 class ReloginPayload(BaseModel):
@@ -600,6 +910,7 @@ class AutoPayload(BaseModel):
     use_time: int | None = None
     score_mode: str = "ratio"
     section_scores: list[SectionScoreTarget] | None = None
+    listening_strong: bool = False
 
 
 class SyncPayload(BaseModel):
@@ -1102,6 +1413,7 @@ def _run_auto(
     cancel: threading.Event,
     use_time: int | None = None,
     section_scores: list[dict] | None = None,
+    listening_strong: bool = False,
 ) -> None:
     try:
         eng = engine.AutoCompleteEngine(
@@ -1116,6 +1428,8 @@ def _run_auto(
             run_kwargs["use_time"] = use_time
         if "section_scores" in run_params and section_scores:
             run_kwargs["section_scores"] = section_scores
+        if "listening_strong" in run_params and listening_strong:
+            run_kwargs["listening_strong"] = True
         result = eng.run(homework, **run_kwargs)
         sess.last_auto_cache[homework["id"]] = result
         _update_cached_homework_score(sess, homework["id"], result)
@@ -1138,6 +1452,419 @@ def _run_auto(
 # ---------------------------------------------------------------------------
 
 
+@app.get("/healthz")
+def healthz() -> dict:
+    return {
+        "ok": True,
+        "service": "etscaper",
+        "oidc_enabled": _oidc_enabled(),
+    }
+
+
+@app.get("/api/oidc/login")
+def api_oidc_login(request: Request) -> RedirectResponse:
+    if not _oidc_enabled():
+        return RedirectResponse(url="/", status_code=302)
+
+    meta = _get_oidc_discovery()
+    auth_endpoint = str(
+        meta.get("authorization_endpoint") or f"{_oidc_issuer()}/oauth/authorize"
+    )
+
+    state_token = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    now = time.time()
+
+    with _oidc_lock:
+        _prune_oidc_stores_locked(now)
+        _oidc_pending_states[state_token] = {
+            "verifier": code_verifier,
+            "created_at": now,
+        }
+
+    params = urlencode(
+        {
+            "response_type": "code",
+            "client_id": _oidc_client_id(),
+            "redirect_uri": _oidc_redirect_uri(request),
+            "scope": _oidc_scopes(),
+            "state": state_token,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    sep = "&" if "?" in auth_endpoint else "?"
+    return RedirectResponse(
+        url=f"{auth_endpoint}{sep}{params}",
+        status_code=302,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get(_OIDC_CALLBACK_PATH)
+def api_oidc_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> RedirectResponse:
+    if not _oidc_enabled():
+        return RedirectResponse(url="/", status_code=302)
+
+    if error:
+        msg = quote(error_description or error, safe="")
+        return RedirectResponse(
+            url=f"/#oidc_error={msg}",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if not code or not state:
+        return RedirectResponse(
+            url="/#oidc_error=missing_code_or_state",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    now = time.time()
+    wait_inflight: dict[str, Any] | None = None
+    own_inflight: dict[str, Any] | None = None
+    cached_ticket: str | None = None
+    pending: dict[str, Any] | None = None
+
+    with _oidc_lock:
+        _prune_oidc_stores_locked(now)
+        if state in _oidc_inflight:
+            wait_inflight = _oidc_inflight[state]
+        elif state in _oidc_callback_cache:
+            cached = _oidc_callback_cache[state]
+            if cached.get("code") == code and cached.get("ticket") in _oidc_tickets:
+                cached_ticket = str(cached["ticket"])
+        if wait_inflight is None and cached_ticket is None:
+            pending = _oidc_pending_states.pop(state, None)
+            if pending is not None and (now - pending["created_at"] <= _OIDC_STATE_TTL_SEC):
+                own_inflight = {
+                    "code": code,
+                    "event": threading.Event(),
+                    "ticket": None,
+                    "error_url": None,
+                }
+                _oidc_inflight[state] = own_inflight
+            else:
+                pending = None
+
+    if cached_ticket is not None:
+        return RedirectResponse(
+            url=f"/#oidc_ticket={cached_ticket}",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if wait_inflight is not None:
+        wait_inflight["event"].wait(timeout=10.0)
+        if wait_inflight.get("ticket") and wait_inflight.get("code") == code:
+            with _oidc_lock:
+                if wait_inflight["ticket"] in _oidc_tickets:
+                    return RedirectResponse(
+                        url=f"/#oidc_ticket={wait_inflight['ticket']}",
+                        status_code=302,
+                        headers={"Cache-Control": "no-store"},
+                    )
+        return RedirectResponse(
+            url=wait_inflight.get("error_url") or "/#oidc_error=invalid_or_expired_state",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if pending is None or own_inflight is None:
+        return RedirectResponse(
+            url="/#oidc_error=invalid_or_expired_state",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    client_id = _oidc_client_id()
+    client_secret = _oidc_client_secret()
+    redirect_uri = _oidc_redirect_uri(request)
+    error_url: str | None = None
+    ticket: str | None = None
+
+    try:
+        meta = _get_oidc_discovery()
+        token_endpoint = str(
+            meta.get("token_endpoint") or f"{_oidc_issuer()}/oauth/token"
+        )
+        userinfo_endpoint = str(meta.get("userinfo_endpoint") or "")
+
+        token_form: dict[str, str] = {
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": pending["verifier"],
+        }
+        if client_secret:
+            token_form["client_secret"] = client_secret
+
+        token_resp = httpx.post(
+            token_endpoint,
+            data=token_form,
+            headers={"Accept": "application/json"},
+            timeout=8.0,
+        )
+        if token_resp.status_code != 200:
+            err_body = {}
+            try:
+                err_body = token_resp.json()
+            except Exception:
+                pass
+            detail = (
+                err_body.get("error_description")
+                or err_body.get("error")
+                or f"token_exchange_failed_{token_resp.status_code}"
+            )
+            error_url = f"/#oidc_error={quote(str(detail), safe='')}"
+            return RedirectResponse(
+                url=error_url,
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        tokens = token_resp.json()
+        id_token = tokens.get("id_token")
+        access_token = tokens.get("access_token")
+        if not id_token or not access_token:
+            error_url = "/#oidc_error=missing_oidc_tokens"
+            return RedirectResponse(
+                url=error_url,
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        claims = _verify_oidc_jwt(id_token)
+        userinfo: dict[str, Any] = {}
+        if userinfo_endpoint:
+            userinfo_resp = httpx.get(
+                userinfo_endpoint,
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=5.0,
+            )
+            if userinfo_resp.status_code != 200:
+                err_info = {}
+                try:
+                    err_info = userinfo_resp.json()
+                except Exception:
+                    pass
+                detail = (
+                    err_info.get("error_description")
+                    or err_info.get("error")
+                    or f"userinfo_denied_{userinfo_resp.status_code}"
+                )
+                error_url = f"/#oidc_error={quote(str(detail), safe='')}"
+                return RedirectResponse(
+                    url=error_url,
+                    status_code=302,
+                    headers={"Cache-Control": "no-store"},
+                )
+            parsed_info = userinfo_resp.json()
+            if isinstance(parsed_info, dict):
+                userinfo = parsed_info
+
+        sub = str(userinfo.get("sub") or claims.get("sub") or "").strip()
+        if not sub:
+            error_url = "/#oidc_error=missing_sub"
+            return RedirectResponse(
+                url=error_url,
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        oidc_user = {
+            "sub": sub,
+            "name": userinfo.get("name") or claims.get("name") or "",
+            "username": (
+                userinfo.get("username")
+                or userinfo.get("preferred_username")
+                or claims.get("username")
+                or claims.get("preferred_username")
+                or ""
+            ),
+            "email": userinfo.get("email") or claims.get("email") or "",
+            "verified_at": time.time(),
+        }
+        ticket = secrets.token_urlsafe(24)
+        ts = time.time()
+        with _oidc_lock:
+            _prune_oidc_stores_locked(ts)
+            _oidc_tickets[ticket] = {"user": oidc_user, "created_at": ts}
+            _oidc_callback_cache[state] = {
+                "code": code,
+                "ticket": ticket,
+                "created_at": ts,
+            }
+            own_inflight["ticket"] = ticket
+            _oidc_inflight.pop(state, None)
+        own_inflight["event"].set()
+        return RedirectResponse(
+            url=f"/#oidc_ticket={ticket}",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        error_url = f"/#oidc_error={quote(str(exc), safe='')}"
+        return RedirectResponse(
+            url=error_url,
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        if ticket is None:
+            with _oidc_lock:
+                _oidc_inflight.pop(state, None)
+            own_inflight["error_url"] = error_url
+            own_inflight["event"].set()
+
+
+@app.post("/api/oidc/claim")
+def api_oidc_claim(
+    payload: OidcClaimPayload,
+    request: Request = None,
+    response: Response = None,
+) -> dict:
+    sess = _resolve_session(request, response)
+    ticket = (payload.ticket or "").strip()
+    if not ticket:
+        raise HTTPException(400, "缺少一次性授权凭据")
+
+    now = time.time()
+    with _oidc_lock:
+        _prune_oidc_stores_locked(now)
+        entry = _oidc_tickets.pop(ticket, None)
+        for cb_state in [
+            k for k, v in _oidc_callback_cache.items() if v.get("ticket") == ticket
+        ]:
+            _oidc_callback_cache.pop(cb_state, None)
+
+    if entry is None or (now - entry["created_at"] > _OIDC_TICKET_TTL_SEC):
+        raise HTTPException(401, "授权凭据无效或已过期，请重新验证")
+
+    sess.oidc_user = entry["user"]
+    sub = str(sess.oidc_user.get("sub") or "").strip()
+    restored = _load_oidc_binding(sub)
+    if restored is not None:
+        with auth.token_guard():
+            # 缓存的绑定卡只在「今天手动切过」时沿用，否则回到最高年级
+            auth.apply_default_account(restored)
+            sess.state = restored
+    print(
+        f"[ETScape][oidc] claimed sid={sess.sid[:10]} sub={sub[:12]} bound={restored is not None} total_sessions={len(_sessions)}",
+        file=sys.stderr,
+        flush=True,
+    )
+    return {
+        "ok": True,
+        "oidc_user": sess.oidc_user,
+        "ets_bound": bool(sess.state.token and sess.state.parent_account_id),
+    }
+
+
+@app.post("/api/site-auth")
+def api_site_auth(
+    payload: SiteAuthPayload,
+    request: Request = None,
+    response: Response = None,
+) -> dict:
+    sess = _resolve_session(request, response)
+    if _oidc_enabled():
+        raise HTTPException(400, "当前已启用外部身份认证，无需输入站点口令")
+    site_password = payload.site_password or ""
+    if not site_password:
+        raise HTTPException(403, "请输入网站登录密码")
+    if not hmac.compare_digest(
+        site_password.encode("utf-8"), SITE_PASSWORD.encode("utf-8")
+    ):
+        raise HTTPException(403, "网站登录密码错误")
+    sess.site_authenticated = True
+    return {"ok": True, "session_id": sess.sid}
+
+
+@app.post("/api/site-logout")
+def api_site_logout(request: Request = None, response: Response = None) -> dict:
+    sess = _resolve_session(request, response)
+    _purge_session_credentials(sess, clear_oidc=True)
+    return {"ok": True}
+
+
+@app.post("/api/ets/unbind")
+def api_ets_unbind(request: Request = None, response: Response = None) -> dict:
+    sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
+    if _oidc_enabled() and sess.oidc_user:
+        _delete_oidc_binding(str(sess.oidc_user.get("sub") or ""))
+    _purge_session_credentials(sess, clear_oidc=False)
+    return {"ok": True}
+
+
+@app.post("/api/oidc/logout")
+def api_oidc_logout(request: Request = None, response: Response = None) -> dict:
+    sess = _resolve_session(request, response)
+    _purge_session_credentials(sess, clear_oidc=True)
+    return {"ok": True}
+
+
+@app.post("/api/auth/backchannel-logout")
+async def api_backchannel_logout(request: Request) -> JSONResponse:
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    content_type = (request.headers.get("content-type") or "").lower()
+    logout_token = ""
+    if "application/json" in content_type:
+        try:
+            data = json.loads(raw_body or "{}")
+            if isinstance(data, dict) and isinstance(data.get("logout_token"), str):
+                logout_token = data["logout_token"].strip()
+        except ValueError:
+            logout_token = ""
+    else:
+        from urllib.parse import parse_qs
+
+        parsed = parse_qs(raw_body)
+        logout_token = (parsed.get("logout_token") or [""])[0].strip()
+
+    if not logout_token:
+        return JSONResponse({"error": "invalid_request"}, status_code=400)
+
+    try:
+        claims = _verify_oidc_jwt(logout_token, expected_typ="logout+jwt")
+        events = claims.get("events")
+        if not isinstance(events, dict) or not isinstance(
+            events.get(BACKCHANNEL_LOGOUT_EVENT_URI), dict
+        ):
+            return JSONResponse({"error": "invalid_request"}, status_code=400)
+        sub = str(claims.get("sub") or "").strip()
+        if not sub:
+            return JSONResponse({"error": "invalid_request"}, status_code=400)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "invalid_token"}, status_code=400)
+
+    with _sessions_lock:
+        targets = [
+            s
+            for s in _sessions.values()
+            if s.oidc_user and str(s.oidc_user.get("sub") or "") == sub
+        ]
+    for target_sess in targets:
+        _purge_session_credentials(target_sess, clear_oidc=True)
+
+    return JSONResponse(
+        {"ok": True},
+        status_code=200,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/")
 def index(request: Request = None) -> FileResponse:
     if not os.path.exists(FRONTEND):
@@ -1153,16 +1880,67 @@ def index(request: Request = None) -> FileResponse:
     return resp
 
 
+@app.get("/icon.svg")
+@app.get("/favicon.svg")
+def frontend_icon() -> FileResponse:
+    if not os.path.exists(FRONTEND_ICON):
+        raise HTTPException(404, "图标文件不存在")
+    return FileResponse(
+        FRONTEND_ICON,
+        media_type="image/svg+xml",
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
 @app.get("/api/state")
 def api_state(request: Request = None, response: Response = None) -> dict:
     """只读本地会话状态与缓存，不发起任何云端请求。"""
     sess = _resolve_session(request, response)
+    oidc_req = _oidc_enabled()
+    oidc_auth = bool(sess.oidc_user)
+    site_auth = oidc_auth if oidc_req else bool(sess.site_authenticated or sess.state.token)
+    ets_logged_in = bool(sess.state.token and sess.state.parent_account_id)
+
+    if not site_auth:
+        return {
+            "oidc_required": oidc_req,
+            "oidc_authenticated": oidc_auth,
+            "site_authenticated": False,
+            "gate_authenticated": False,
+            "oidc_provider_name": _oidc_provider_name() if oidc_req else "",
+            "oidc_user": None,
+            "ets_bound": False,
+            "logged_in": False,
+            "session_id": sess.sid,
+            "phone": "",
+            "parent_account_id": "",
+            "accounts": [],
+            "selected_ecard_id": "",
+            "device_code": sess.state.device_code,
+            "cached_homeworks": {},
+            "synced_at": {},
+            "parsed_ids": [],
+            "auto_ids": [],
+            "active_task": None,
+            "icp_beian": _icp_beian(),
+        }
+
     with _lock:
         active = _active_task_for_account_locked(sess, include_prefetch=True)
         active_summary = _task_summary(active) if active else None
 
     return {
-        "logged_in": bool(sess.state.token and sess.state.parent_account_id),
+        "oidc_required": oidc_req,
+        "oidc_authenticated": oidc_auth,
+        "site_authenticated": site_auth,
+        "gate_authenticated": True,
+        "oidc_provider_name": _oidc_provider_name() if oidc_req else "",
+        "oidc_user": sess.oidc_user,
+        "ets_bound": ets_logged_in,
+        "logged_in": ets_logged_in,
         "session_id": sess.sid,
         "phone": sess.state.phone,
         "parent_account_id": sess.state.parent_account_id,
@@ -1174,6 +1952,7 @@ def api_state(request: Request = None, response: Response = None) -> dict:
         "parsed_ids": _visible_parsed_ids(sess),
         "auto_ids": list(sess.last_auto_cache.keys()),
         "active_task": active_summary,
+        "icp_beian": _icp_beian(),
     }
 
 
@@ -1185,13 +1964,17 @@ def api_login(
 ) -> dict:
     global state
     sess = _resolve_session(request, response)
-    site_password = payload.site_password or ""
-    if not site_password:
-        raise HTTPException(403, "请输入网站登录密码")
-    if not hmac.compare_digest(
-        site_password.encode("utf-8"), SITE_PASSWORD.encode("utf-8")
-    ):
-        raise HTTPException(403, "网站登录密码错误")
+    if _oidc_enabled():
+        _require_oidc_session(sess, request)
+    elif not sess.site_authenticated:
+        site_password = payload.site_password or ""
+        if not site_password:
+            raise HTTPException(403, "请输入网站登录密码")
+        if not hmac.compare_digest(
+            site_password.encode("utf-8"), SITE_PASSWORD.encode("utf-8")
+        ):
+            raise HTTPException(403, "网站登录密码错误")
+        sess.site_authenticated = True
 
     phone = payload.phone.strip()
     password = payload.password
@@ -1214,7 +1997,9 @@ def api_login(
 
         try:
             selection = auth.get_ecard_selection(
-                token, sess.state.selected_ecard_id or None
+                token,
+                sess.state.ecard_switch_id,
+                sess.state.ecard_switch_at,
             )
         except client.Ets100Error as exc:
             raise HTTPException(400, f"获取账号信息失败：{exc}") from exc
@@ -1228,6 +2013,9 @@ def api_login(
         if sess.sid == DEFAULT_SID:
             state = sess.state
 
+    if _oidc_enabled() and sess.oidc_user and payload.remember_binding:
+        _save_oidc_binding(str(sess.oidc_user.get("sub") or ""), sess.state)
+
     sess.homework_cache.clear()
     sess.homework_lists.clear()
     sess.homework_synced_at.clear()
@@ -1239,6 +2027,7 @@ def api_login(
         "session_id": sess.sid,
         "selected": selection["selected"],
         "accounts": selection["accounts"],
+        "ets_bound": True,
     }
 
 
@@ -1251,6 +2040,7 @@ def api_relogin(
     """用户明确确认顶号后，使用保存的账号密码重新登录刷新 token。"""
     global state
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not (sess.state.phone and sess.state.password):
         raise HTTPException(401, "未保存账号密码，请退出后重新登录")
 
@@ -1275,6 +2065,8 @@ def api_relogin(
         sess.state.token = token
         if sess.sid == DEFAULT_SID:
             state = sess.state
+    if _oidc_enabled() and sess.oidc_user:
+        _save_oidc_binding(str(sess.oidc_user.get("sub") or ""), sess.state)
 
     return {"ok": True}
 
@@ -1287,6 +2079,7 @@ def api_select_account(
 ) -> dict:
     """切换当前会话绑定的学生卡（ecard），仅改本地会话状态，不触网。"""
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not (sess.state.token and sess.state.accounts):
         raise HTTPException(401, "请先登录")
 
@@ -1315,6 +2108,11 @@ def api_select_account(
 
     sess.state.selected_ecard_id = str(target["id"])
     sess.state.parent_account_id = str(target["parent_id"])
+    sess.state.ecard_switch_id = str(target["id"])
+    sess.state.ecard_switch_at = time.time()
+
+    if _oidc_enabled() and sess.oidc_user:
+        _save_oidc_binding(str(sess.oidc_user.get("sub") or ""), sess.state)
 
     sess.homework_cache.clear()
     sess.homework_lists.clear()
@@ -1325,10 +2123,8 @@ def api_select_account(
     return {"ok": True, "selected": target}
 
 
-@app.post("/api/logout")
-def api_logout(request: Request = None, response: Response = None) -> dict:
+def _purge_session_credentials(sess: UserSession, clear_oidc: bool = False) -> None:
     global state
-    sess = _resolve_session(request, response)
     with _lock:
         for task in task_store.values():
             if _task_belongs_to_session(task, sess) and task["state"] in (
@@ -1345,6 +2141,9 @@ def api_logout(request: Request = None, response: Response = None) -> dict:
         sess.state.password = ""
         sess.state.selected_ecard_id = ""
         sess.state.accounts = []
+        if clear_oidc:
+            sess.oidc_user = None
+            sess.site_authenticated = False
         if sess.sid == DEFAULT_SID:
             state = sess.state
 
@@ -1353,6 +2152,13 @@ def api_logout(request: Request = None, response: Response = None) -> dict:
     sess.homework_synced_at.clear()
     sess.parsed_cache.clear()
     sess.last_auto_cache.clear()
+
+
+@app.post("/api/logout")
+def api_logout(request: Request = None, response: Response = None) -> dict:
+    sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
+    _purge_session_credentials(sess, clear_oidc=False)
     return {"ok": True}
 
 
@@ -1364,6 +2170,7 @@ def api_homeworks(
     response: Response = None,
 ) -> Any:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not (sess.state.token and sess.state.parent_account_id):
         raise HTTPException(401, "请先登录")
 
@@ -1460,6 +2267,7 @@ def api_sync(
 ) -> Any:
     """同步当前与历史全部作业，并在后台预解析时间最新的一张未提交成绩试卷。"""
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not (sess.state.token and sess.state.parent_account_id):
         raise HTTPException(401, "请先登录")
 
@@ -1585,6 +2393,7 @@ def api_homework_cache(
 ) -> dict:
     """只读本地缓存的解析结果、提交结果及任务记录，不触网。"""
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     with _lock:
         hw_tasks = [
             _task_summary(t)
@@ -1631,6 +2440,7 @@ def api_parse(
     response: Response = None,
 ) -> Any:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not sess.state.token:
         raise HTTPException(401, "请先登录")
     homework = _require_homework(sess, payload.homework_id)
@@ -1658,6 +2468,7 @@ def api_auto(
     response: Response = None,
 ) -> Any:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     if not sess.state.token:
         raise HTTPException(401, "请先登录")
     homework = _require_homework(sess, payload.homework_id)
@@ -1688,6 +2499,8 @@ def api_auto(
         auto_kwargs["use_time"] = custom_use_time
     if "section_scores" in run_auto_params and custom_section_scores:
         auto_kwargs["section_scores"] = custom_section_scores
+    if "listening_strong" in run_auto_params and payload.listening_strong:
+        auto_kwargs["listening_strong"] = True
     threading.Thread(
         target=_run_auto,
         args=(task_id, sess, homework, ratio, bool(payload.tts), cancel),
@@ -1704,6 +2517,7 @@ def api_task(
     response: Response = None,
 ) -> dict:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     with _lock:
         if task_id:
             task = task_store.get(task_id)
@@ -1722,6 +2536,7 @@ def api_task(
 @app.get("/api/tasks")
 def api_tasks(request: Request = None, response: Response = None) -> dict:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     with _lock:
         items = sorted(
             (
@@ -1747,6 +2562,7 @@ def api_stop(
 ) -> dict:
     """终止当前会话的指定任务；不传 task_id 时终止当前会话全部在跑任务。"""
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     stopped: list[str] = []
     with _lock:
         if task_id:
@@ -1890,6 +2706,7 @@ def api_export(
     response: Response = None,
 ) -> Response:
     sess = _resolve_session(request, response)
+    _require_oidc_session(sess, request)
     with _lock:
         task = task_store.get(task_id)
         if task is None or not _task_belongs_to_session(task, sess):

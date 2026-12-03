@@ -1,7 +1,7 @@
 """e 听说（ETS100）云端协议客户端。
 
 本模块只负责与云端交互的协议细节（请求签名、资源包下载与解压），不负责业务编排。
-协议参数可通过环境变量覆盖，见 README「配置」一节。
+协议参数与签名密钥都写死在本模块，与官方客户端一致，不需要任何外部配置。
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ import requests
 API_BASE_URL = "https://api.ets100.com"
 CDN_BASE_URL = "https://cdn.subject.ets100.com"
 PID = "grlx"
-SECRET_KEY = os.environ.get("ETS100_SECRET_KEY", "")
+# 官方客户端的固定签名密钥：sign = md5(pid + 时间戳 + body_b64 + secret)。
+# 云端只认这一串，所以随源码直接带出；暴露面与官方 App 同级。
+SECRET_KEY = "555ffbe95ccf4e9535a110170b445ab8"
 TIMEOUT = 30
 
 SN = "test"
@@ -121,11 +123,6 @@ def md5hex_bytes(data: bytes) -> str:
 
 def build_payload(route: str, params: dict) -> str:
     """sign = md5(pid + timestamp + base64(body_array_json) + secret)"""
-    if not SECRET_KEY:
-        raise Ets100Error(
-            "未设置 ETS100_SECRET_KEY 环境变量。该签名密钥取自官方客户端，"
-            "本项目不随源码分发，请自行提供。"
-        )
     timestamp = int(time.time())
     body_json = compact_json([{"r": route, "params": params}])
     body_b64 = base64.b64encode(body_json.encode("utf-8")).decode("ascii")

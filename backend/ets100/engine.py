@@ -795,6 +795,7 @@ class AutoCompleteEngine:
         on_stage: ProgressFn | None = None,
         use_time: int | None = None,
         section_scores: list[dict] | None = None,
+        listening_strong: bool = False,
     ) -> dict:
         stage = on_stage or (lambda *args: None)
         self.check_cancel("启动前")
@@ -901,6 +902,7 @@ class AutoCompleteEngine:
         custom_sections = [dict(item) for item in (section_scores or []) if isinstance(item, dict)]
         score_mode = "sections" if custom_sections else "ratio"
         section_results: list[dict] = []
+        listening_bias: dict = {}
 
         if custom_sections:
             ise_scores, awarded_scores, section_results = scoring.allocate_by_section_targets(
@@ -914,20 +916,32 @@ class AutoCompleteEngine:
             target_total = round2(sum(awarded_scores))
         else:
             target_total = round2(paper_total * ratio)
-            auto_target_rate = (target_total / paper_total * 100.0) if paper_total > 0 else 0.0
-            ise_scores, awarded_scores = scoring.calc_target_ise_scores_by_full(
-                target_rate_percent=auto_target_rate,
-                full_points=full_points.points,
-                all_or_nothing=all_or_nothing,
-                seed=random.randrange(1 << 62),
-            )
-            ise_scores, awarded_scores = scoring.reconcile_ise_scores_to_target(
-                ise_scores=ise_scores,
-                awarded_scores=awarded_scores,
-                full_points=full_points.points,
-                target_total=target_total,
-                objective_flags=all_or_nothing,
-            )
+            if listening_strong:
+                # 听力做得好：先把听力失分锁死在指定几道上，缺口留给口语大题
+                ise_scores, awarded_scores, listening_bias = scoring.allocate_with_listening_bias(
+                    questions=questions,
+                    full_points=full_points.points,
+                    objective_flags=all_or_nothing,
+                    target_total=target_total,
+                    target_rate_percent=ratio * 100.0,
+                    is_shanghai=_is_shanghai_paper(homework, paper_result),
+                    seed=random.randrange(1 << 62),
+                )
+            else:
+                auto_target_rate = (target_total / paper_total * 100.0) if paper_total > 0 else 0.0
+                ise_scores, awarded_scores = scoring.calc_target_ise_scores_by_full(
+                    target_rate_percent=auto_target_rate,
+                    full_points=full_points.points,
+                    all_or_nothing=all_or_nothing,
+                    seed=random.randrange(1 << 62),
+                )
+                ise_scores, awarded_scores = scoring.reconcile_ise_scores_to_target(
+                    ise_scores=ise_scores,
+                    awarded_scores=awarded_scores,
+                    full_points=full_points.points,
+                    target_total=target_total,
+                    objective_flags=all_or_nothing,
+                )
         if len(ise_scores) != len(questions) or len(awarded_scores) != len(questions):
             ise_scores = [0.0] * len(questions)
             awarded_scores = list(full_points.points)
@@ -1230,6 +1244,7 @@ class AutoCompleteEngine:
             "score_rate": round4(reported_score / paper_total) if paper_total > 0 else 0.0,
             "score_mode": score_mode,
             "target_total": target_total,
+            "listening": listening_bias,
             "target_use_time": custom_total_time,
             "use_time": readback.use_time if readback.use_time is not None else final_use_time,
             "reported_use_time": final_use_time,
@@ -1629,6 +1644,16 @@ def _homework_id_value(value) -> object:
         return int(text)
     except ValueError:
         return text
+
+
+def _is_shanghai_paper(homework: dict, paper_result) -> bool:
+    """上海卷由作业列表的 engine_area=shanghai 判定；解析出的地区名兜底。"""
+    candidates = (homework.get("engine_area"), getattr(paper_result, "region", ""))
+    for value in candidates:
+        text = str(value or "").strip().lower()
+        if text and ("shanghai" in text or "上海" in text):
+            return True
+    return False
 
 
 def _parse_struct_dict(body: dict) -> dict | None:
