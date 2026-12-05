@@ -3094,6 +3094,41 @@
     gap: 6px;
     flex-shrink: 0;
   }
+  /* 个人信息块：左侧头像，右侧昵称 + 一行次要标识；动作按钮留在最右。 */
+  .settings-identity {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  .settings-identity-text {
+    min-width: 0;
+  }
+  .settings-avatar {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--lm-radius-pill);
+    border: var(--lm-hairline) solid var(--line);
+    background: var(--accent-tint);
+    color: var(--accent);
+    overflow: hidden;
+  }
+  /* 图填满圆形、不压扁；比例不一致时多出来的部分裁掉。 */
+  .settings-avatar-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .settings-avatar-initial {
+    font-size: var(--text-body);
+    font-weight: 600;
+    line-height: 1;
+  }
   .settings-divider {
     height: var(--lm-hairline);
     background: var(--lm-line);
@@ -3553,6 +3588,14 @@
     .brand-title { font-size: 0.9375rem; }
     .table-wrap > table { min-width: 500px; }
     .metrics-strip { gap: 6px; }
+
+    /* 个人信息块：头像与文字占满一行，动作按钮另起一行；链接热区抬到 48px */
+    #settingsIdentityCard .settings-identity { flex: 1 1 100%; }
+    #settingsIdentityCard .settings-card-actions {
+      width: 100%;
+      justify-content: flex-start;
+    }
+    #settingsIdentityCard .settings-card-actions .btn { min-height: 48px; }
   }
 
   /* ---------- 超窄屏（≤400px，如 360 宽安卓机）---------- */
@@ -3913,12 +3956,20 @@
         </button>
       </div>
 
-      <section class="settings-card" aria-label="站点访问身份">
+      <section class="settings-card" id="settingsIdentityCard" aria-label="站点访问身份">
         <div class="settings-card-head">
-          <div style="flex:1 1 160px; min-width:0;">
-            <div class="settings-eyebrow">站点访问身份</div>
-            <div id="settingsAuthSummary" class="settings-value"></div>
-            <div id="settingsAuthSub" class="settings-sub"></div>
+          <div class="settings-identity">
+            <!-- 头像按用户固定地址直出：换头像后地址不变、内容变，所以不做版本参数也不轮询；
+                 拿不到地址或加载失败就只剩首字母，不留空框。装饰性元素，昵称就在旁边，不进无障碍树。 -->
+            <span class="settings-avatar hide" id="settingsAvatarWrap" aria-hidden="true">
+              <img class="settings-avatar-img hide" id="settingsAvatar" alt="" width="40" height="40">
+              <span class="settings-avatar-initial" id="settingsAvatarInitial"></span>
+            </span>
+            <div class="settings-identity-text">
+              <div class="settings-eyebrow">站点访问身份</div>
+              <div id="settingsAuthSummary" class="settings-value"></div>
+              <div id="settingsAuthSub" class="settings-sub"></div>
+            </div>
           </div>
           <div class="settings-card-actions">
             <a class="btn btn-sm hide" id="btnSettingsXlumi" href="https://id.xlumi.cn/settings" target="_blank" rel="noopener noreferrer">
@@ -4905,19 +4956,84 @@ window.addEventListener('resize', () => {
   }
 });
 
+/** 头像占位字：按码点取首字（emoji 不会被切成半个），拉丁字母转大写，中文原样。 */
+function avatarLetterOf(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return '';
+  return Array.from(trimmed)[0].toUpperCase();
+}
+
+/**
+ * 个人信息块的头像。
+ *
+ * 有 `picture` 就直接用这个地址渲染 —— xLumi ID 的头像地址按用户固定、内容可变
+ * （`Cache-Control: max-age=60, must-revalidate`），换头像后最多 60 秒自动跟上，
+ * 所以不加 `?v=`、也不轮询。加载失败静默退回昵称首字母，不留破图。
+ */
+function renderSettingsAvatar(user, displayName) {
+  const wrap = $('settingsAvatarWrap');
+  const img = $('settingsAvatar');
+  const initialEl = $('settingsAvatarInitial');
+  if (!wrap || !img || !initialEl) return;
+
+  const picture = user && typeof user.picture === 'string' ? user.picture.trim() : '';
+  const letter = avatarLetterOf(displayName);
+  if (!picture && !letter) {
+    wrap.classList.add('hide');
+    return;
+  }
+
+  const showInitial = () => {
+    img.classList.add('hide');
+    img.removeAttribute('src');
+    wrap.dataset.src = '';
+    if (!letter) {
+      wrap.classList.add('hide');
+      return;
+    }
+    initialEl.classList.remove('hide');
+  };
+
+  wrap.classList.remove('hide');
+  initialEl.textContent = letter;
+  if (!picture) {
+    showInitial();
+    return;
+  }
+
+  // 同一个地址只请求一次：弹窗每次打开都会重渲染，不在数据集上挡一下会反复触发 onerror。
+  if (wrap.dataset.src !== picture) {
+    wrap.dataset.src = picture;
+    img.onerror = showInitial;
+    img.classList.remove('hide');
+    initialEl.classList.add('hide');
+    img.src = picture;
+  }
+}
+
 function renderSettingsModalContent() {
   const authSummary = $('settingsAuthSummary');
   const authSub = $('settingsAuthSub');
   if (authSummary) {
-    if (appState.oidcRequired && appState.oidcUser) {
-      const label = appState.oidcUser.username
-        ? `@${appState.oidcUser.username}`
-        : (appState.oidcUser.name || appState.oidcUser.email || appState.oidcUser.sub);
-      authSummary.textContent = `${appState.oidcProviderName} · ${label}`;
-      if (authSub) authSub.textContent = '退出登录将同时退出外部账号会话与 e听说系统。';
+    const viewer = appState.oidcRequired ? appState.oidcUser : null;
+    if (viewer) {
+      const nickname = String(viewer.name || '').trim();
+      const username = String(viewer.username || '').trim();
+      const email = String(viewer.email || '').trim();
+      // 主行是昵称，没有昵称才退回账号标识；「provider · @username」那种拼接不再用。
+      const displayName = nickname || (username ? `@${username}` : '') || email || String(viewer.sub || '');
+      authSummary.textContent = displayName;
+      if (authSub) {
+        // 次要行只留一个标识，与主行重复就不写；退出登录的后果已经写在按钮文案里。
+        authSub.textContent = [username ? `@${username}` : '', email]
+          .find((line) => line && line !== displayName) || '';
+      }
+      renderSettingsAvatar(viewer, displayName);
     } else {
+      // 口令模式没有身份，也就没有头像：保持原来的纯文字形态，不显示空头像框。
       authSummary.textContent = '网站访问口令';
       if (authSub) authSub.textContent = '仅保存在当前浏览器临时会话中，刷新即失效。';
+      renderSettingsAvatar(null, '');
     }
   }
   const xlumiLink = $('btnSettingsXlumi');
