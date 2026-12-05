@@ -1682,6 +1682,11 @@ def api_oidc_callback(
                 headers={"Cache-Control": "no-store"},
             )
 
+        # 头像地址由身份中心下发（`{issuer}/api/avatars/u_<16 位 hex>`，按用户固定、内容可变），
+        # 前端只把它当字符串用。不是字符串或为空一律折成 ""，这样 oidc_user 的形状对老代码不变。
+        picture = userinfo.get("picture") or claims.get("picture") or ""
+        picture = picture.strip() if isinstance(picture, str) else ""
+
         oidc_user = {
             "sub": sub,
             "name": userinfo.get("name") or claims.get("name") or "",
@@ -1693,6 +1698,7 @@ def api_oidc_callback(
                 or ""
             ),
             "email": userinfo.get("email") or claims.get("email") or "",
+            "picture": picture,
             "verified_at": time.time(),
         }
         ticket = secrets.token_urlsafe(24)

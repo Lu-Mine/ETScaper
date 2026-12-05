@@ -990,6 +990,9 @@ def test_oidc_one_time_gate_and_backchannel_logout():
                         "name": "Tester",
                         "username": "tester",
                         "email": "tester@example.com",
+                        # 头像地址只在 UserInfo 端点下发（OIDC 标准声称按 scope 走 UserInfo，
+                        # 不进 ID token），所以这里必须从 userinfo 取。
+                        "picture": "https://id.xlumi.cn/api/avatars/u_0123456789abcdef",
                     },
                 )
             raise AssertionError(f"Unexpected GET {url}")
@@ -1076,6 +1079,11 @@ def test_oidc_one_time_gate_and_backchannel_logout():
             )
             assert claim.status_code == 200
             assert claim.json()["oidc_user"]["username"] == "tester"
+            # 头像地址随身份一起落进会话，前端据此渲染个人信息块；没传头像时是空串
+            assert (
+                claim.json()["oidc_user"]["picture"]
+                == "https://id.xlumi.cn/api/avatars/u_0123456789abcdef"
+            )
 
             # Callback replay AFTER ticket was claimed must fail
             cb_after_claim = c.get(
