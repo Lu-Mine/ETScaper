@@ -169,9 +169,9 @@ A restrained product palette: cool-slate structural neutrals carry 90%+ of the s
 
 A fourth, hero tier (`--lm-shadow-lg`) is reserved for the entry card and modal dialogs; it never appears on in-flow content.
 
-**The Frosted Chrome Rule.** The 56px topbar is the only translucent surface: `color-mix(surface 76%, transparent)` with `backdrop-filter: blur(12px) saturate(1.4)` and a hairline seam. The sticky tab rail underneath it stays fully opaque so paper text never ghosts through a pinned band. Frosted blur is chrome, never decoration on cards.
+**The Frosted Chrome Rule.** The 56px topbar and the section/search card are the only translucent surfaces: the topbar is `color-mix(surface 76%, transparent)` with `backdrop-filter: blur(12px) saturate(1.4)`, the card `color-mix(surface 58%, transparent)` with `blur(16px) saturate(1.7)`. Both are chrome floating over the paper. The header and tab rail stay opaque — but in canvas colour, not white, so they read as the page rather than as slabs lying on it.
 
-**The Two-Tier Chrome Rule.** Desktop pins exactly two bands — topbar + tab rail (`--sticky-topbar-h` + `--sticky-tabs-h`, measured at runtime). The homework header and reader toolbar scroll away; no third stacked bar.
+**The Pinned Ladder Rule.** Desktop pins one ladder, each band directly under the one above it: topbar → 试卷信息 header → workspace tab rail → section/search card, with a `12px` band of canvas air above the card. Heights are measured at runtime (`--sticky-topbar-h` · `-head-h` · `-tabs-h`, summed into `--sticky-table-top`), so a band that is `position: static` on a narrow viewport measures 0 and the rest close up into the gap. The pinned header keeps every piece of information — title, summary, labelled buttons; only a too-long name truncates to one line, and below `980px` the buttons collapse to icons.
 
 In dark mode depth follows the same hierarchy on a lightness ramp: `0.145` canvas → `0.186` subtle → `0.208` surface → `0.248` hover → `0.228` popover. Shadows stay soft and dark-tinted, no glow.
 
@@ -198,12 +198,13 @@ Tactile, predictable product controls with complete state coverage (`default`, `
 - **Error / Disabled:** Crimson Err border + inline message connected via `aria-describedby`; disabled drops to 50% with a muted surface.
 
 ### Navigation & Tabs
-- **Sidebar List:** rows with `--lm-radius-sm`, hover surface, and an active state of soft cobalt wash plus a `2px` left indicator that grows in (`scaleY 0.4 → 1`). Title stays ink-colored — never cobalt text on cobalt tint.
+- **Sidebar List:** full-bleed rows separated by one hairline each (`--lm-line`), so two assignments read as two rows rather than one smear; hover surface, and an active state of soft cobalt wash plus a `2px` left indicator that grows in (`scaleY 0.4 → 1`). Title stays ink-colored — never cobalt text on cobalt tint. The score carries the result before the number does: `< 24` red, `24–28.99` amber, `>= 29` green, unfinished stays muted; a parsed paper shows a green check plus `已解析`.
 - **Segmented control / Workspace tabs / Section rail:** each carries one shared sliding indicator (`data-slot="tabs-indicator"`): a raised pill for the segmented control (`data-variant="seg"`), a `2px` cobalt underline for the tab rail (`tab`) and the section jump rail (`rail`). Geometry is written as `left` + `width` and glides on `280ms` `--lm-ease-out`, landing instantly under reduced motion; a `ResizeObserver` keeps it glued across re-renders and resizes.
-- **Section rail:** text + underline only — no pill clusters. Rails scroll horizontally on phones with a trailing-edge fade, never a hard-clipped label.
+- **Section rail:** text + underline only — no pill clusters. Rail and reader toolbar live in one frosted card (`.chrome-card`) that pins under the workspace tab rail, `12px` of canvas air above it; the card indents its content so the first label clears the page edge. Rails scroll horizontally on phones with a trailing-edge fade, never a hard-clipped label.
 
-### Collapsible exam sections
-- Header row carries the section title plus a quiet `N 题 ⌄` toggle; the fold animates `grid-template-rows: 1fr → 0fr` on `280ms` `--lm-ease-in-out` with the chevron rotating `-90°` on the same curve. Collapsed sections stay in the section rail and auto-expand when jumped to.
+### Exam sections
+- Header row carries the section title plus a quiet, non-interactive `N 题` count. Sections never fold: one column of questions is the whole reading model, and a collapsed block would hide the answer you jumped to.
+- The stem rides the question's own meta line, before the score it belongs to: `#01 · 题型 · 题干 · 2 分 · 答案 B`, wrapping like a paragraph instead of taking a block of its own. Read-aloud items carry no stem there — their text is the answer itself, printed once in the answer box.
 
 ### Confirmation Dialog (`<dialog>`)
 - Native top-layer modal (`showModal()`), surface `--lm-popover`, hairline border, `16px` radius, `--lm-shadow-lg`.
@@ -226,22 +227,22 @@ Tactile, predictable product controls with complete state coverage (`default`, `
 - **Do** show real-time score estimation (`目标分 ≈ X / 总分`) next to the target score rate control.
 - **Do** ensure every interactive element has `:focus-visible` rings and `44x44px` minimum touch hit targets on small viewports.
 - **Do** keep one sliding indicator per tab surface and let it glide on `--lm-dur-2` / `--lm-ease-out`, snapping instantly under reduced motion.
-- **Do** keep exactly two sticky chrome bands on desktop (topbar + tab rail) and pin the rest with `position: static`.
+- **Do** pin the chrome as one measured ladder (topbar → paper header → tab rail → section/search card) and let runtime heights drive every offset.
 
 ### Don'ts:
 - **Don't** use warm-cream/sand body backgrounds (`#f6f6f4`), neon-on-black dark mode, or generic SaaS hero-metric cards.
 - **Don't** use `border-left` / `border-right` thicker than `2px` as an accent stripe; the sidebar active state is a `2px` indicator or a soft wash, nothing heavier.
 - **Don't** stack shadow tiers on in-flow content cards — canvas, surface, popover, and the hero/modal tier are the only elevations, and no surface mixes `--lm-shadow-lg` with in-flow content.
 - **Don't** use `background-clip: text` gradients, decorative glassmorphism, or `border-radius >= 24px` on cards/inputs; the functional topbar blur is the single exception and stays in the chrome.
-- **Don't** reintroduce a third stacked sticky bar, pill clusters for section jumps, or the legacy `.seg-glider` / `.tab-glider` blocks.
+- **Don't** reintroduce a collapsible exam section, pill clusters for section jumps, or the legacy `.seg-glider` / `.tab-glider` blocks.
 - **Don't** fire unconfirmed cloud login/sync requests on page load or homework selection.
-- **Don't** persist anything in `localStorage` / `sessionStorage`; folded sections, view mode and the auto-complete config live in page memory only.
+- **Don't** persist anything in `localStorage` / `sessionStorage`; view mode and the auto-complete config live in page memory only.
 
 ## 7. Token Layer (Lumetry Alignment)
 
 `frontend/index.html` is a zero-build single file, so the whole system lives in one `<style>` block with two strictly separated layers.
 
-**Structure layer (`--lm-*`, brand-agnostic).** Typography stacks (`--lm-font-*`, with `--lm-font-numeric` keeping digits on the system sans and `--lm-font-mono` reserved for IDs and codes), rhythm (`--lm-leading-body: 1.6`, `--lm-leading-reading: 1.75`, `--lm-track-tight: -0.02em`, `--lm-measure-reading: 68ch`), geometry (`--lm-hairline`, `--lm-radius-xs…xl`), elevation (`--lm-shadow-sm` / `-md` / `-lg`, tinted by `--lm-shadow-tint`), motion (`--lm-dur-instant` … `--lm-dur-4`, `--lm-ease-out` / `-in-out` / `-snappy`) and the z-scale (`--lm-z-*`). Adding a new project theme never touches this layer.
+**Structure layer (`--lm-*`, brand-agnostic).** Typography stacks (`--lm-font-*`, with `--lm-font-numeric` keeping digits on the system sans and `--lm-font-mono` reserved for IDs and codes), rhythm (`--lm-leading-body: 1.6`, `--lm-leading-reading: 1.75`, `--lm-track-tight: -0.02em`, `--lm-measure-reading: 68ch`), geometry (`--lm-hairline`, `--lm-radius-xs…xl`, `--lm-page-max: 1300px` — the workbench measure sized so the widest real section rail stays on one line inside its card: 918px of rail insets + 292px assignment list + 24px gutter + 40px page padding), elevation (`--lm-shadow-sm` / `-md` / `-lg`, tinted by `--lm-shadow-tint`), motion (`--lm-dur-instant` … `--lm-dur-4`, `--lm-ease-out` / `-in-out` / `-snappy`) and the z-scale (`--lm-z-*`). Adding a new project theme never touches this layer.
 
 **Theme layer (`--lm-*` color slots, ETScaper cool-slate).** `--lm-bg`, `--lm-bg-subtle`, `--lm-surface`, `--lm-surface-hover`, `--lm-popover`, `--lm-scrim`, `--lm-ink`, `--lm-ink-secondary`, `--lm-muted`, `--lm-line`, `--lm-line-strong`, `--lm-accent` (+ `-hover` / `-ink` / `-soft` / `-line`), `--lm-ring`, `--lm-success|warning|danger` with paired `-soft` / `-line`. Every legacy variable (`--bg-canvas`, `--ink-1`, `--accent-tint`, `--ok`, `--dur`, `--ease`, …) is an alias into these slots, so markup never needs rewriting. Color literals exist only in the two theme blocks; `color-scheme: light|dark` is declared explicitly, and the OS preference is resolved once into `data-theme` at boot so there is exactly one dark palette.
 
