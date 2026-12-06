@@ -8062,11 +8062,13 @@ const ICON_CHECK = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="cu
 
 /* 地区标签：作业列表的 engine_area 是权威地区，解析缓存里可能是旧的猜测值
    （上海卷曾被按资源包结构猜成北京），所以先按 engine_area 定性。 */
-function displayRegion(parsedRegion, hw) {
-  const area = String((hw && hw.engine_area) || '').trim().toLowerCase();
-  if (area.includes('shanghai') || area.includes('上海')) return '上海高中';
-  if (area.includes('beijing') || area.includes('北京')) return '北京高中';
-  return String(parsedRegion || '').trim() || area;
+function displayRegion(rawRegion, hw) {
+  const hwArea = String((hw && hw.engine_area) || '').trim();
+  const raw = String(rawRegion || '').trim();
+  const probe = (hwArea || raw).toLowerCase();
+  if (probe.includes('shanghai') || probe.includes('上海')) return '上海高中';
+  if (probe.includes('beijing') || probe.includes('北京')) return '北京高中';
+  return raw || hwArea;
 }
 
 function isShanghaiPaper(hw, parsed) {
@@ -8798,7 +8800,7 @@ function renderDiagPanel(diag) {
     <div class="callout ${summaryCls}" style="margin-bottom:var(--space-4);">
       <div>
         <strong>对账结论：</strong>${escapeHtml(diag.summary || '—')}
-        （官方模板：${escapeHtml(diag.template || '未知')} · 地区：${escapeHtml(diag.engine_area || '通用')} · 资源包：${diag.package_count || 0}/${diag.contents_count || 0}）
+        （官方模板：${escapeHtml(diag.template || '未知')} · 地区：${escapeHtml(displayRegion(diag.engine_area) || '通用')} · 资源包：${diag.package_count || 0}/${diag.contents_count || 0}）
       </div>
     </div>
     ${unparsed.length ? `<div class="callout callout-err" style="margin-bottom:var(--space-4);"><div>未产出题目的资源包：${escapeHtml(unparsed.join('、'))}</div></div>` : ''}
