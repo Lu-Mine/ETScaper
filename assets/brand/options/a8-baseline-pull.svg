@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">ETScaper · 基线牵引</title>
+  <desc id="desc">A rounded cobalt E with a chromatic spine stretched to a single point on the lower-left baseline.</desc>
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3375f3"/><stop offset=".55" stop-color="#2563eb"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+    <linearGradient id="wake" gradientUnits="userSpaceOnUse" x1="2" y1="64" x2="52" y2="64" gradientTransform="matrix(1 0 .06 1 -3.84 0)">
+      <stop stop-color="#8ac522" stop-opacity=".12"/><stop offset=".39" stop-color="#8ac522" stop-opacity=".40"/>
+      <stop offset=".59" stop-color="#90c62b"/><stop offset=".69" stop-color="#ffa315"/>
+      <stop offset=".80" stop-color="#eb147d"/><stop offset=".92" stop-color="#704add"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/>
+    </linearGradient>
+    <path id="letter" d="M38 27h42l13 13v3H48v13h33v16H48v13h45v16H38a7 7 0 0 1-7-7V34a7 7 0 0 1 7-7Z"/>
+    <clipPath id="silhouette"><use href="#letter"/><rect x="0" y="34" width="38" height="67"/></clipPath>
+  </defs>
+  <rect width="128" height="128" rx="27" fill="white"/>
+  <g transform="translate(35 0) skewX(-16)">
+    <use href="#letter" fill="url(#ink)"/>
+    <path clip-path="url(#silhouette)" fill="url(#wake)" d="M2 101C14 94 22 72 29 55C35 41 39 33 46 29H56V101Z"/>
+    <path fill="#91bbff" d="M80 27l13 13h-9a4 4 0 0 1-4-4Z"/>
+  </g>
+</svg>
