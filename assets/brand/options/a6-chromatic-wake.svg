@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">ETScaper · 色迹</title>
+  <desc id="desc">The spine of a cobalt E sweeps left into a single continuous exposure, turning magenta, orange and green before disappearing into white.</desc>
+  <defs>
+    <linearGradient id="exposure" gradientUnits="userSpaceOnUse" x1="32" y1="64" x2="-4" y2="64">
+      <stop stop-color="#2563eb"/>
+      <stop offset=".18" stop-color="#6552d6"/>
+      <stop offset=".39" stop-color="#ed087c"/>
+      <stop offset=".59" stop-color="#ff9e13" stop-opacity=".87"/>
+      <stop offset=".77" stop-color="#8ac522" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#8ac522" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="27" fill="white"/>
+  <g transform="translate(35 0) skewX(-16)">
+    <path fill="url(#exposure)" d="M38 27h42l13 13v3H48v13h33v16H48v13h45v16H38C22 101 9 98-5 96V32c16-2 29-5 43-5Z"/>
+    <path fill="#91bbff" d="M80 27l13 13h-9a4 4 0 0 1-4-4Z"/>
+  </g>
+</svg>
