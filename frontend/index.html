@@ -360,26 +360,78 @@
 
   *, *::before, *::after { box-sizing: border-box; }
 
-  /* Scrollbars: native and usable for long papers, tables and dialogs.
-     Only custom overlay chrome opts out via .lm-overlay-scroll. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--lm-line-strong) transparent;
+  /* Scrollbars — Lumetry floating bar (see .lm-osb-* below): zero layout
+     width, a slim pill that fades out when the scroll stops. These native
+     rules are the fallback for scrollers the floating bar does not paint and
+     for coarse pointers, and they read with the same ink tint.
+     `scrollbar-color`/`scrollbar-width` would override the webkit pseudo
+     elements in Chromium, so the standard pair is Firefox-only. */
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--lm-ink) 30%, transparent) transparent;
+    }
   }
   *::-webkit-scrollbar { width: 10px; height: 10px; }
   *::-webkit-scrollbar-track { background: transparent; }
   *::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--lm-line-strong) 90%, transparent);
+    background: color-mix(in oklab, var(--lm-ink) 26%, transparent);
     border: 3px solid transparent;
     border-radius: var(--lm-radius-pill);
     background-clip: padding-box;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background: var(--lm-muted);
-    border: 3px solid transparent;
+    background: color-mix(in oklab, var(--lm-ink) 42%, transparent);
+    border: 2px solid transparent;
     background-clip: padding-box;
   }
   *::-webkit-scrollbar-corner { background: transparent; }
+
+  /* A host carries the floating bar, so its native bar is removed entirely. */
+  .lm-osb-host { scrollbar-width: none !important; -ms-overflow-style: none; }
+  .lm-osb-host::-webkit-scrollbar { display: none; width: 0 !important; height: 0 !important; }
+
+  /* Floating bar chrome: a 14px hit strip along the edge with a 6px pill
+     inside it (8px while hovered or dragged), reversed off on idle. */
+  .lm-osb-track {
+    position: fixed;
+    z-index: calc(var(--lm-z-modal) + 2);
+    opacity: 0;
+    pointer-events: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: opacity var(--lm-dur-2) var(--lm-ease-out);
+  }
+  .lm-osb-track[data-axis="y"] { width: 14px; }
+  .lm-osb-track[data-axis="x"] { height: 14px; }
+  .lm-osb-track[data-visible="true"] { opacity: 1; }
+  .lm-osb-thumb {
+    position: absolute;
+    pointer-events: none;
+    border-radius: var(--lm-radius-pill);
+    background: color-mix(in oklab, var(--lm-ink) 25%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--lm-bg) 20%, transparent);
+    will-change: transform;
+    transition: width var(--lm-dur-2) var(--lm-ease-out),
+                height var(--lm-dur-2) var(--lm-ease-out),
+                background-color var(--lm-dur-2) var(--lm-ease-out);
+  }
+  /* Only a thumb that is actually painted takes pointers — a hidden bar must
+     never eat clicks along the edge. */
+  .lm-osb-track[data-scrollable="true"][data-visible="true"] .lm-osb-thumb { pointer-events: auto; }
+  .lm-osb-track[data-axis="y"] .lm-osb-thumb { top: 0; right: 3px; width: 6px; }
+  .lm-osb-track[data-axis="x"] .lm-osb-thumb { left: 0; bottom: 3px; height: 6px; }
+  .lm-osb-track[data-axis="y"][data-hovering="true"] .lm-osb-thumb,
+  .lm-osb-track[data-axis="y"][data-dragging="true"] .lm-osb-thumb { width: 8px; }
+  .lm-osb-track[data-axis="x"][data-hovering="true"] .lm-osb-thumb,
+  .lm-osb-track[data-axis="x"][data-dragging="true"] .lm-osb-thumb { height: 8px; }
+  .lm-osb-track[data-hovering="true"] .lm-osb-thumb {
+    background: color-mix(in oklab, var(--lm-ink) 40%, transparent);
+  }
+  .lm-osb-track[data-dragging="true"] .lm-osb-thumb {
+    background: color-mix(in oklab, var(--lm-ink) 55%, transparent);
+  }
 
   @media (pointer: fine) {
     .lm-overlay-scroll { scrollbar-width: none; -ms-overflow-style: none; }
@@ -8727,6 +8779,292 @@ window.addEventListener('resize', () => {
   observeTabsTargets();
 });
 
+// ---------------- Lumetry 悬浮滚动条 ----------------
+
+/* 零占宽的悬浮滚动条，移植自 Lumetry 的 OverlayScrollbar：边缘一条 14px 命中带，
+   里面一枚 6px 药丸（悬浮/拖拽时 8px），滚动时出现，静止 900ms 后淡出。视口、
+   作业列表、任务浮层、表格、弹窗共用同一套，滚动宽度为 0，正文不再被滚动条挤窄。 */
+const OSB = {
+  inset: 4,
+  edge: 14,
+  hideMs: 900,
+  minThumb: 36,
+  hosts: new Map(),
+  scanTimer: 0,
+  observer: null,
+};
+
+const osbClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function osbEnabled() {
+  if (typeof window.matchMedia !== 'function') return false;
+  return !window.matchMedia('(pointer: coarse), (hover: none)').matches;
+}
+
+function osbScrollable(el, axis) {
+  if (axis === 'y') return el.scrollHeight > el.clientHeight + 1;
+  return el.scrollWidth > el.clientWidth + 1;
+}
+
+function osbReadScroll(host, axis) {
+  if (host.isDoc) return axis === 'y' ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
+  return axis === 'y' ? host.el.scrollTop : host.el.scrollLeft;
+}
+
+function osbWriteScroll(host, axis, value) {
+  if (host.isDoc) {
+    window.scrollTo(axis === 'y' ? { top: value, behavior: 'auto' } : { left: value, behavior: 'auto' });
+    return;
+  }
+  if (axis === 'y') host.el.scrollTop = value;
+  else host.el.scrollLeft = value;
+}
+
+function osbApplyState(host) {
+  const hovering = host.hovering ? 'true' : 'false';
+  const dragging = host.axes.y.dragging || host.axes.x.dragging ? 'true' : 'false';
+  ['y', 'x'].forEach((axis) => {
+    const { track, scrollable } = host.axes[axis];
+    track.dataset.visible = host.visible && scrollable ? 'true' : 'false';
+    track.dataset.hovering = hovering;
+    track.dataset.dragging = dragging;
+  });
+}
+
+function osbReveal(host) {
+  host.visible = true;
+  osbApplyState(host);
+  if (host.hideTimer) clearTimeout(host.hideTimer);
+  host.hideTimer = setTimeout(() => {
+    host.hideTimer = 0;
+    if (host.hovering || host.axes.y.dragging || host.axes.x.dragging) return;
+    host.visible = false;
+    osbApplyState(host);
+  }, OSB.hideMs);
+}
+
+function osbPlaceAxis(host, axis, geo) {
+  const st = host.axes[axis];
+  const { track, thumb } = st;
+  const isY = axis === 'y';
+  const view = isY ? geo.viewH : geo.viewW;
+  const total = isY ? geo.totalH : geo.totalW;
+  // The bar lives on the visible edge of the scroller: a container taller than
+  // the viewport keeps its thumb inside the viewport, not below the fold.
+  const visTop = Math.max(geo.rect.top, 0);
+  const visBottom = Math.min(geo.rect.bottom, window.innerHeight);
+  const visLeft = Math.max(geo.rect.left, 0);
+  const visRight = Math.min(geo.rect.right, window.innerWidth);
+  const len = Math.max(0, (isY ? visBottom - visTop : visRight - visLeft) - OSB.inset * 2);
+  const maxScroll = Math.max(0, total - view);
+  const scrollable = !geo.offscreen && maxScroll > 1 && len > OSB.minThumb;
+  const thumbLen = scrollable
+    ? osbClamp((view / total) * len, Math.min(OSB.minThumb, len), len)
+    : len;
+  const travel = Math.max(0, len - thumbLen);
+  const pos = isY ? geo.top : geo.left;
+  const offset = maxScroll > 0 ? osbClamp((pos / maxScroll) * travel, 0, travel) : 0;
+
+  st.scrollable = scrollable;
+  st.maxScroll = maxScroll;
+  st.travel = travel;
+  st.len = len;
+
+  if (isY) {
+    track.style.top = `${(visTop + OSB.inset).toFixed(1)}px`;
+    track.style.left = `${(visRight - OSB.edge).toFixed(1)}px`;
+    track.style.height = `${len.toFixed(1)}px`;
+    thumb.style.height = `${thumbLen.toFixed(1)}px`;
+    thumb.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+  } else {
+    track.style.top = `${(visBottom - OSB.edge).toFixed(1)}px`;
+    track.style.left = `${(visLeft + OSB.inset).toFixed(1)}px`;
+    track.style.width = `${len.toFixed(1)}px`;
+    thumb.style.width = `${thumbLen.toFixed(1)}px`;
+    thumb.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+  }
+  track.dataset.scrollable = scrollable ? 'true' : 'false';
+}
+
+function osbSync(host) {
+  const { el, isDoc } = host;
+  const rect = isDoc
+    ? { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight }
+    : el.getBoundingClientRect();
+  const geo = {
+    rect,
+    offscreen: !isDoc && (rect.width <= 0 || rect.height <= 0
+      || rect.bottom <= 0 || rect.top >= window.innerHeight
+      || rect.right <= 0 || rect.left >= window.innerWidth),
+    viewH: isDoc ? window.innerHeight : el.clientHeight,
+    viewW: isDoc ? window.innerWidth : el.clientWidth,
+    totalH: isDoc
+      ? Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)
+      : el.scrollHeight,
+    totalW: isDoc ? Math.max(document.documentElement.scrollWidth, window.innerWidth) : el.scrollWidth,
+    top: isDoc ? (window.scrollY || document.documentElement.scrollTop || 0) : el.scrollTop,
+    left: isDoc ? 0 : el.scrollLeft,
+  };
+  osbPlaceAxis(host, 'y', geo);
+  osbPlaceAxis(host, 'x', geo);
+  osbApplyState(host);
+}
+
+function osbSyncAll() {
+  OSB.hosts.forEach((host) => osbSync(host));
+}
+
+function osbBindAxis(host, st) {
+  const axis = st.axis;
+  st.thumb.addEventListener('pointerenter', () => {
+    host.hovering = true;
+    if (host.hideTimer) { clearTimeout(host.hideTimer); host.hideTimer = 0; }
+    osbReveal(host);
+  });
+  st.thumb.addEventListener('pointerleave', () => {
+    host.hovering = false;
+    osbApplyState(host);
+    osbReveal(host);
+  });
+  st.thumb.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !st.scrollable || st.travel <= 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    st.dragging = true;
+    st.dragStart = axis === 'y' ? e.clientY : e.clientX;
+    st.dragScroll = osbClamp(osbReadScroll(host, axis), 0, st.maxScroll);
+    osbReveal(host);
+    try { st.thumb.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  st.thumb.addEventListener('pointermove', (e) => {
+    if (!st.dragging) return;
+    const delta = (axis === 'y' ? e.clientY : e.clientX) - st.dragStart;
+    if (st.travel <= 0 || st.maxScroll <= 0) return;
+    osbWriteScroll(host, axis, osbClamp(st.dragScroll + (delta / st.travel) * st.maxScroll, 0, st.maxScroll));
+    osbSync(host);
+  });
+  const endDrag = (e) => {
+    if (!st.dragging) return;
+    st.dragging = false;
+    try { st.thumb.releasePointerCapture(e.pointerId); } catch (_) {}
+    osbReveal(host);
+  };
+  st.thumb.addEventListener('pointerup', endDrag);
+  st.thumb.addEventListener('pointercancel', endDrag);
+}
+
+function osbCreateHost(el) {
+  const isDoc = !el || el === document.documentElement;
+  const host = {
+    el: isDoc ? document.documentElement : el,
+    isDoc,
+    visible: false,
+    hovering: false,
+    hideTimer: 0,
+    axes: {},
+  };
+  ['y', 'x'].forEach((axis) => {
+    const track = document.createElement('div');
+    track.className = 'lm-osb-track';
+    track.dataset.axis = axis;
+    track.dataset.scrollable = 'false';
+    track.dataset.visible = 'false';
+    track.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('div');
+    thumb.className = 'lm-osb-thumb';
+    track.appendChild(thumb);
+    document.body.appendChild(track);
+    const st = {
+      axis, track, thumb,
+      scrollable: false, dragging: false,
+      maxScroll: 0, travel: 0, len: 0,
+      dragStart: 0, dragScroll: 0,
+    };
+    host.axes[axis] = st;
+    osbBindAxis(host, st);
+  });
+  const onScroll = () => {
+    osbReveal(host);
+    osbSync(host);
+  };
+  if (isDoc) window.addEventListener('scroll', onScroll, { passive: true });
+  else host.el.addEventListener('scroll', onScroll, { passive: true });
+  host.destroy = () => {
+    if (host.hideTimer) clearTimeout(host.hideTimer);
+    if (isDoc) window.removeEventListener('scroll', onScroll);
+    else host.el.removeEventListener('scroll', onScroll);
+    ['y', 'x'].forEach((axis) => host.axes[axis].track.remove());
+    if (!isDoc) host.el.classList.remove('lm-osb-host');
+  };
+  return host;
+}
+
+/* 视口常驻；内容区按需发现：只有真的滚得动的容器才接管，其余继续用原生细条。
+   切 tab、解析试卷、开关弹窗会新增容器，MutationObserver 去抖后补扫。 */
+function osbScan() {
+  if (!osbEnabled()) return;
+  const keep = new Set();
+  const docHost = OSB.hosts.get(document.documentElement);
+  keep.add(document.documentElement);
+  if (docHost) osbSync(docHost);
+  const all = document.body ? document.body.querySelectorAll('*') : [];
+  all.forEach((el) => {
+    if (el.closest('.lm-osb-track')) return;
+    if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'SVG') return;
+    const scrollY = osbScrollable(el, 'y');
+    const scrollX = osbScrollable(el, 'x');
+    if (!scrollY && !scrollX) return;
+    const cs = getComputedStyle(el);
+    const okY = scrollY && (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'overlay');
+    const okX = scrollX && (cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'overlay');
+    if (!okY && !okX) return;
+    keep.add(el);
+    let host = OSB.hosts.get(el);
+    if (!host) {
+      host = osbCreateHost(el);
+      OSB.hosts.set(el, host);
+      el.classList.add('lm-osb-host');
+    }
+    osbSync(host);
+  });
+  OSB.hosts.forEach((host, key) => {
+    if (keep.has(key)) return;
+    // A host that is merely between scrollable states (re-render, folded panel)
+    // stays registered so its bar fades instead of rebuilding track nodes.
+    if (!host.isDoc && key.isConnected) {
+      osbSync(host);
+      return;
+    }
+    host.destroy();
+    OSB.hosts.delete(key);
+  });
+}
+
+function initOverlayScrollbars() {
+  if (!osbEnabled() || !document.body) return;
+  document.documentElement.classList.add('lm-overlay-scroll');
+  if (!OSB.hosts.has(document.documentElement)) {
+    OSB.hosts.set(document.documentElement, osbCreateHost(document.documentElement));
+  }
+  osbScan();
+  window.addEventListener('resize', () => {
+    osbSyncAll();
+    clearTimeout(OSB.scanTimer);
+    OSB.scanTimer = setTimeout(osbScan, 160);
+  }, { passive: true });
+  if (typeof MutationObserver === 'undefined') return;
+  OSB.observer = new MutationObserver(() => {
+    clearTimeout(OSB.scanTimer);
+    OSB.scanTimer = setTimeout(osbScan, 220);
+  });
+  OSB.observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'hidden', 'style'],
+  });
+}
+
 // ---------------- 滚动高亮当前题型标签 ----------------
 
 let scrollSpyRaf = 0;
@@ -8794,6 +9132,7 @@ window.addEventListener('resize', scheduleScrollSpy, { passive: true });
 
 initTheme();
 initInputSpotlight();
+initOverlayScrollbars();
 (async function boot() {
   try {
     const rawHash = window.location.hash ? window.location.hash.slice(1) : '';
