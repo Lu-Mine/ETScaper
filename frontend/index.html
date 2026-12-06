@@ -3552,11 +3552,79 @@
     }
     .hw-item { padding: 10px 12px 10px 14px; }
     .main-col { padding: 10px 0 0 0; }
-    .hw-bar { grid-template-columns: 1fr; padding: 14px 0 12px; }
 
-    /* 手机上试卷标题随滚动收起，顶栏 + 标签栏 + 题型/搜索卡片依次吸顶 */
-    .hw-sticky-head { position: static; }
-    .tab-bar { top: var(--sticky-topbar-h, 48px); }
+    /* 手机上试卷信息同样吸顶，滚动后压成一条：文字降档变小，三个按钮收成
+       大图标方块挪到右侧，纵向占满“试卷名 + 下面一行信息”的高度。每个变化
+       都是可过渡的属性，位移由脚本补一段位移补间（syncHwHeadCompact）。 */
+    .hw-sticky-head { position: sticky; }
+    .hw-bar {
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+      gap: 10px;
+      padding: 14px 0 12px;
+      transition: padding var(--lm-dur-2) var(--lm-ease-out),
+                  gap var(--lm-dur-2) var(--lm-ease-out);
+    }
+    .hw-title {
+      font-size: 1.1875rem;
+      transition: font-size var(--lm-dur-2) var(--lm-ease-out);
+    }
+    .hw-summary-meta {
+      margin-top: 6px;
+      gap: 6px;
+      transition: margin-top var(--lm-dur-2) var(--lm-ease-out),
+                  font-size var(--lm-dur-2) var(--lm-ease-out);
+    }
+    .hw-actions { gap: 8px; }
+    .hw-actions .btn {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 42px;
+      padding: 0 10px;
+      transition: flex-grow var(--lm-dur-2) var(--lm-ease-out),
+                  flex-basis var(--lm-dur-2) var(--lm-ease-out),
+                  min-height var(--lm-dur-2) var(--lm-ease-out),
+                  padding var(--lm-dur-2) var(--lm-ease-out),
+                  border-radius var(--lm-dur-2) var(--lm-ease-out),
+                  gap var(--lm-dur-2) var(--lm-ease-out);
+    }
+    .hw-actions .btn > span {
+      max-width: 12ch;
+      overflow: hidden;
+      white-space: nowrap;
+      transition: max-width var(--lm-dur-2) var(--lm-ease-out),
+                  opacity var(--lm-dur-2) var(--lm-ease-out);
+    }
+    .hw-sticky-head.is-pinned .hw-bar {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 0;
+    }
+    .hw-sticky-head.is-pinned .hw-title {
+      font-size: 0.9375rem;
+      line-height: 1.2;
+    }
+    .hw-sticky-head.is-pinned .hw-summary-meta {
+      margin-top: 3px;
+      font-size: var(--text-xs);
+    }
+    .hw-sticky-head.is-pinned .hw-actions {
+      gap: 6px;
+      align-self: stretch;
+      align-items: stretch;
+    }
+    .hw-sticky-head.is-pinned .hw-actions .btn {
+      flex: 0 0 46px;
+      min-height: 46px;
+      padding: 0;
+      justify-content: center;
+      gap: 0;
+      border-radius: var(--lm-radius-md);
+    }
+    .hw-sticky-head.is-pinned .hw-actions .btn .icon { width: 19px; height: 19px; }
+    .hw-sticky-head.is-pinned .hw-actions .btn > span { max-width: 0; opacity: 0; }
+    .hw-sticky-head.is-pinned .hw-actions .entry-arrow { display: none; }
 
     /* 标签栏：铺满屏宽后可横滑，别再挤成一个个窄条 */
     .tab-list {
@@ -8793,7 +8861,9 @@ function syncStickyObservers() {
   });
 }
 
-/* 试卷信息吸顶后保持完整信息，只有过长的试卷名收成一行省略号。 */
+/* 试卷信息吸顶后压成一条：桌面端只是试卷名收成一行，窄屏会把文字降档、按钮
+   收成大图标挪到右侧。位移没法靠 CSS 过渡（换了一行），切换那一刻按新旧位置
+   补一段位移补间，尺寸和字号交给 CSS 过渡，两边同时走完就是一次完整的收起。 */
 let hwHeadPinned = false;
 
 function syncHwHeadCompact() {
@@ -8802,10 +8872,26 @@ function syncHwHeadCompact() {
   // The header sits directly under the topbar, so any scroll pins it
   const stickyHead = getComputedStyle(head).position === 'sticky'
     && head.getBoundingClientRect().width > 0;
-  const pinned = stickyHead && window.scrollY > 6;
+  // 起止留一点余量，边界上来回蹭不会反复收放
+  const pinned = stickyHead && window.scrollY > (hwHeadPinned ? 8 : 22);
   if (pinned === hwHeadPinned) return;
+
+  const actions = head.querySelector('.hw-actions');
+  const before = actions ? actions.getBoundingClientRect() : null;
   hwHeadPinned = pinned;
   head.classList.toggle('is-pinned', pinned);
+  if (!actions || !before) return;
+
+  const after = actions.getBoundingClientRect();
+  const dx = before.left - after.left;
+  const dy = before.top - after.top;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+  if (typeof actions.animate !== 'function') return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  actions.animate(
+    [{ transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` }, { transform: 'none' }],
+    { duration: 300, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+  );
 }
 
 syncStickyObservers();
