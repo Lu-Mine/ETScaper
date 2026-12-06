@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">ETScaper · 出界</title>
+  <desc id="desc">A forward-leaning blue E. Its middle bar turns into a rising green, amber and pink ribbon, then breaks free as an arrow.</desc>
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0878bc"/><stop offset="1" stop-color="#0753a1"/></linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="27" fill="#eef6fc"/>
+  <path fill="url(#ink)" d="M50 32h27l9 9-2 6H49q-7 0-9 8l-1 5h24l-4 14H35l-2 8q-2 6 6 6h44l-4 15H35q-24 0-18-24l8-30q5-17 25-17Z"/>
+  <path fill="#96cbee" d="m77 32 9 9H75Z"/>
+  <path fill="#8ac522" d="M43 60h14q17 0 31-22l11 8Q79 77 57 74H39Z"/>
+  <path fill="#ff9e13" d="M66 59q12-4 22-21l11 8q-9 15-22 23Z"/>
+  <path fill="#ed087c" d="m81 36 28-14-2 31-8-7-8 11-11-9 9-11Z"/>
+</svg>
