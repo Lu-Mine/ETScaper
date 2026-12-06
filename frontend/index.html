@@ -536,41 +536,29 @@
     width: 30px;
     height: 30px;
     border-radius: var(--lm-radius-sm);
-    background: var(--lm-accent);
-    color: var(--lm-accent-ink);
+    overflow: hidden;
     display: grid;
     place-items: center;
     flex-shrink: 0;
     box-shadow: var(--lm-shadow-sm);
-    transition: transform var(--lm-dur-2) var(--lm-ease-out), background-color var(--lm-dur-2) var(--lm-ease-in-out);
+    transition: transform var(--lm-dur-2) var(--lm-ease-out);
   }
+  /* 站内 logo 用的就是站点图标本身（/icon.svg），一处改完全站跟着变 */
   .brand-svg {
-    width: 18px;
-    height: 18px;
+    width: 100%;
+    height: 100%;
     display: block;
-  }
-  .brand-wave {
-    transition: transform var(--lm-dur-2) var(--ease), opacity var(--lm-dur-2) var(--ease-in-out);
-    transform-origin: center;
   }
   .brand:hover .brand-mark {
     transform: translateY(-1px);
   }
-  .brand:hover .brand-wave.wave-1 {
-    transform: translateX(0.7px);
+  /* 有任务在跑时图标自己呼吸一下——图里三道拖影画在图片里，动不了，整枚更克制 */
+  @keyframes etsMarkPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
   }
-  .brand:hover .brand-wave.wave-2 {
-    transform: translateX(1.4px);
-  }
-  @keyframes etsWavePulse {
-    0%, 100% { opacity: 1; transform: translateX(0); }
-    50% { opacity: 0.42; transform: translateX(1.4px); }
-  }
-  .brand-mark.is-busy .brand-wave.wave-1 {
-    animation: etsWavePulse 1.5s var(--ease-in-out) infinite;
-  }
-  .brand-mark.is-busy .brand-wave.wave-2 {
-    animation: etsWavePulse 1.5s var(--ease-in-out) 220ms infinite;
+  .brand-mark.is-busy .brand-svg {
+    animation: etsMarkPulse 1.5s var(--ease-in-out) infinite;
   }
   .theme-icon-slot {
     position: relative;
@@ -1006,14 +994,12 @@
     width: 34px;
     height: 34px;
     border-radius: var(--lm-radius-sm);
-    background: var(--accent);
-    color: var(--accent-ink);
+    overflow: hidden;
     display: grid;
     place-items: center;
     flex-shrink: 0;
     box-shadow: var(--lm-shadow-sm);
   }
-  .gate-brand-mark .brand-svg { width: 19px; height: 19px; }
   .gate-brand-name {
     display: block;
     font-family: var(--lm-font-display);
@@ -3845,12 +3831,7 @@
       </button>
       <div class="brand">
         <div class="brand-mark" id="brandMark" aria-hidden="true">
-          <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7"/>
-            <path d="M4.5 12H11"/>
-            <path class="brand-wave wave-1" d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
-            <path class="brand-wave wave-2" d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8"/>
-          </svg>
+          <img class="brand-svg" src="/icon.svg" alt="" width="30" height="30" decoding="async">
         </div>
         <h1 class="brand-title">ETScaper</h1>
       </div>
@@ -3917,12 +3898,7 @@
   <section class="sheet" aria-labelledby="gateHeading">
     <div class="gate-brand">
       <span class="gate-brand-mark" aria-hidden="true">
-        <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7"/>
-          <path d="M4.5 12H11"/>
-          <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6"/>
-          <path d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8"/>
-        </svg>
+        <img class="brand-svg" src="/icon.svg" alt="" width="34" height="34" decoding="async">
       </span>
       <span class="gate-brand-text">
         <span class="gate-brand-name">ETScaper</span>
