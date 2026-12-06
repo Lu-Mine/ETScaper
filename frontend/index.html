@@ -3759,7 +3759,7 @@
       </span>
       <span class="gate-brand-text">
         <span class="gate-brand-name">ETScaper</span>
-        <span class="gate-brand-sub">e听说作业解析工作台</span>
+        <span class="gate-brand-sub">易听说作业解析工作台</span>
       </span>
     </div>
 
@@ -3976,7 +3976,7 @@
   </div>
 </footer>
 
-<!-- 设置弹窗（e听说账号绑定、选e卡与站点认证状态） -->
+<!-- 设置弹窗（易听说账号绑定、选e卡与站点认证状态） -->
 <dialog id="settingsDialog" class="modal" data-reduced-motion="fade" aria-labelledby="settingsModalTitle">
   <form method="dialog" id="settingsCloseForm">
     <div class="modal-body" style="gap: var(--space-4);">
@@ -4013,10 +4013,10 @@
         </div>
       </section>
 
-      <section class="settings-card" aria-label="e听说账号">
+      <section class="settings-card" aria-label="易听说账号">
         <div class="settings-card-head">
           <div style="flex:1 1 160px; min-width:0;">
-            <div class="settings-eyebrow">e听说账号</div>
+            <div class="settings-eyebrow">易听说账号</div>
             <div id="settingsEtsSummary" class="settings-value"></div>
           </div>
           <div class="settings-card-actions">
@@ -4035,12 +4035,12 @@
           <div class="settings-divider"></div>
           <div id="settingsBindNote" class="settings-sub" style="margin-top:0;"></div>
           <div>
-            <label for="settingsPhone">e听说手机号</label>
+            <label for="settingsPhone">易听说手机号</label>
             <input id="settingsPhone" type="text" inputmode="numeric" autocomplete="off" placeholder="11 位手机号">
           </div>
           <div>
-            <label for="settingsPassword">e听说密码</label>
-            <input id="settingsPassword" type="password" autocomplete="off" placeholder="畅言 / e听说账号密码">
+            <label for="settingsPassword">易听说密码</label>
+            <input id="settingsPassword" type="password" autocomplete="off" placeholder="易听说账号密码">
           </div>
           <div id="settingsSmsBox" class="hide">
             <label for="settingsSms">短信验证码</label>
@@ -4067,12 +4067,12 @@
   </form>
 </dialog>
 
-<!-- 无外部认证时的强制不可关闭弹窗：进入系统后必须输入 e听说手机号与密码（不保存凭据） -->
+<!-- 无外部认证时的强制不可关闭弹窗：进入系统后必须输入易听说手机号与密码（不保存凭据） -->
 <dialog id="etsBindModal" class="modal" data-reduced-motion="fade" aria-labelledby="etsModalTitle">
   <form id="modalLoginForm" class="modal-body form-stack" autocomplete="off" novalidate>
-    <h3 class="modal-title" id="etsModalTitle">登录 e听说账号</h3>
+    <h3 class="modal-title" id="etsModalTitle">登录易听说账号</h3>
     <p class="modal-desc" style="margin:0;">
-      当前未启用外部身份体系：系统不保存任何凭据，每次刷新页面需重新输入访问口令与 e听说账号密码。
+      当前未启用外部身份体系：系统不保存任何凭据，每次刷新页面需重新输入访问口令与易听说账号密码。
     </p>
     <div>
       <label for="modalPhone">手机号</label>
@@ -4080,7 +4080,7 @@
     </div>
     <div>
       <label for="modalPassword">密码</label>
-      <input id="modalPassword" type="password" autocomplete="off" placeholder="畅言 / e听说账号密码" required>
+      <input id="modalPassword" type="password" autocomplete="off" placeholder="易听说账号密码" required>
     </div>
     <div id="modalSmsBox" class="hide">
       <label for="modalSms">短信验证码</label>
@@ -4089,7 +4089,7 @@
     <div id="modalLoginErr" class="callout callout-err hide" role="alert"></div>
     <div style="display:flex; align-items:center; gap: var(--space-3);">
       <button type="submit" class="btn btn-primary" id="btnModalLogin">
-        <span>登录 e听说</span>
+        <span>登录易听说</span>
       </button>
       <span class="mono" style="font-size:var(--text-xs); color:var(--ink-2);" id="modalLoginStatus"></span>
     </div>
@@ -5071,7 +5071,7 @@ function renderSettingsModalContent() {
   const logoutLabel = $('settingsLogoutLabel');
   if (logoutLabel) {
     logoutLabel.textContent = appState.oidcRequired
-      ? `退出 ${appState.oidcProviderName} 与 e听说`
+      ? `退出 ${appState.oidcProviderName} 与易听说`
       : '退出登录';
   }
 
@@ -5112,7 +5112,7 @@ function renderSettingsModalContent() {
     if (rebindBtn) rebindBtn.classList.remove('hide');
     if (bindSection) bindSection.classList.add('hide');
   } else {
-    if (etsSummary) etsSummary.textContent = '尚未绑定 / 登录 e听说账号';
+    if (etsSummary) etsSummary.textContent = '尚未绑定 / 登录易听说账号';
     if (unbindBtn) unbindBtn.classList.add('hide');
     if (ecardRow) ecardRow.classList.add('hide');
     if (rebindBtn) rebindBtn.classList.add('hide');
@@ -5122,7 +5122,7 @@ function renderSettingsModalContent() {
   if (bindNote) {
     bindNote.textContent = appState.oidcRequired
       ? `绑定后将加密保存于您的 ${appState.oidcProviderName} 账号下，下次登录即可直接使用。`
-      : '仅保存在当前浏览器页面内存中，刷新页面后需重新输入口令与 e听说账号密码。';
+      : '仅保存在当前浏览器页面内存中，刷新页面后需重新输入口令与易听说账号密码。';
   }
 }
 
@@ -5300,7 +5300,7 @@ function findHomeworkById(hwId) {
   return null;
 }
 
-// ---------------- 门禁 / 设置 / e听说绑定 / 切卡 ----------------
+// ---------------- 门禁 / 设置 /易听说绑定 / 切卡 ----------------
 
 function maskPhone(raw) {
   return raw
@@ -5400,7 +5400,7 @@ $('siteAuthForm').addEventListener('submit', async (e) => {
   }
 });
 
-// 强制不可关闭弹窗（仅在无外部认证模式且未登录 e听说时弹出）
+// 强制不可关闭弹窗（仅在无外部认证模式且未登录易听说时弹出）
 $('etsBindModal').addEventListener('cancel', (e) => {
   e.preventDefault();
 });
@@ -5412,7 +5412,7 @@ $('modalLoginForm').addEventListener('submit', async (e) => {
   const statusEl = $('modalLoginStatus');
   animateReveal(errEl, false);
   btn.disabled = true;
-  statusEl.textContent = '正在登录 e听说…';
+  statusEl.textContent = '正在登录易听说…';
 
   try {
     const body = {
@@ -5428,7 +5428,7 @@ $('modalLoginForm').addEventListener('submit', async (e) => {
     $('modalSms').value = '';
     animateReveal($('modalSmsBox'), false);
     statusEl.textContent = '';
-    showToast('e听说登录成功', 'ok');
+    showToast('易听说登录成功', 'ok');
     await refreshState();
   } catch (err) {
     statusEl.textContent = '';
@@ -5489,7 +5489,7 @@ $('btnSettingsBind').addEventListener('click', async () => {
     $('settingsSms').value = '';
     animateReveal($('settingsSmsBox'), false);
     statusEl.textContent = '';
-    showToast(appState.oidcRequired ? '已绑定并记住 e听说账号' : '已切换 e听说账号（仅本次会话有效）', 'ok');
+    showToast(appState.oidcRequired ? '已绑定并记住易听说账号' : '已切换易听说账号（仅本次会话有效）', 'ok');
     await refreshState();
   } catch (err) {
     statusEl.textContent = '';
@@ -5509,10 +5509,10 @@ $('btnSettingsBind').addEventListener('click', async () => {
 
 $('btnSettingsUnbind').addEventListener('click', async () => {
   const res = await openConfirmDialog({
-    title: appState.oidcRequired ? '解除 e听说账号绑定？' : '退出当前 e听说账号？',
+    title: appState.oidcRequired ? '解除易听说账号绑定？' : '退出当前易听说账号？',
     desc: appState.oidcRequired
-      ? '将清除当前保存的 e听说绑定与本地缓存，下次登录需重新绑定；如有运行中的任务将一并终止。'
-      : '将清除当前页面会话中的 e听说登录态与缓存，并重新弹出登录框。',
+      ? '将清除当前保存的易听说绑定与本地缓存，下次登录需重新绑定；如有运行中的任务将一并终止。'
+      : '将清除当前页面会话中的易听说登录态与缓存，并重新弹出登录框。',
     confirmText: '确认',
     danger: true,
   });
@@ -5526,15 +5526,15 @@ $('btnSettingsUnbind').addEventListener('click', async () => {
   const dlg = $('settingsDialog');
   if (dlg && dlg.open) dlg.close();
   await refreshState();
-  showToast(appState.oidcRequired ? '已解除 e听说绑定' : '已退出 e听说账号', 'ok');
+  showToast(appState.oidcRequired ? '已解除易听说绑定' : '已退出易听说账号', 'ok');
 });
 
 async function performSiteLogout() {
   const res = await openConfirmDialog({
-    title: appState.oidcRequired ? `退出 ${appState.oidcProviderName} 与 e听说？` : '退出登录？',
+    title: appState.oidcRequired ? `退出 ${appState.oidcProviderName} 与易听说？` : '退出登录？',
     desc: appState.oidcRequired
-      ? `将退出当前 ${appState.oidcProviderName} 登录会话并一并退出 e听说系统（已绑定的 e听说账号仍保留在外部账号下）。`
-      : '将清除当前页面会话的全部认证与 e听说凭据，刷新后同样需重新验证。',
+      ? `将退出当前 ${appState.oidcProviderName} 登录会话并一并退出易听说系统（已绑定的易听说账号仍保留在外部账号下）。`
+      : '将清除当前页面会话的全部认证与易听说凭据，刷新后同样需重新验证。',
     confirmText: '退出登录',
     danger: true,
   });
@@ -5587,7 +5587,7 @@ $('ecardSelect').addEventListener('change', async (e) => {
 async function requestSyncHomeworks(status = appState.currentStatus) {
   if (!appState.loggedIn) {
     if (appState.oidcRequired) {
-      showToast('请先在设置中绑定 e听说账号', 'err');
+      showToast('请先在设置中绑定易听说账号', 'err');
       openSettingsDialog();
     } else {
       syncMandatoryEtsModal();
@@ -5742,7 +5742,7 @@ function renderSidebar() {
     delete listEl.dataset.sig;
     listEl.innerHTML = `
       <div class="empty-state" style="padding: var(--space-5) var(--space-3); gap: var(--space-3);">
-        <h3 class="empty-title" style="font-size:var(--text-sm);">尚未绑定 e听说账号</h3>
+        <h3 class="empty-title" style="font-size:var(--text-sm);">尚未绑定易听说账号</h3>
         <button type="button" class="btn btn-sm btn-primary" onclick="openSettingsDialog()">前往设置绑定</button>
       </div>`;
     return;
@@ -6703,7 +6703,7 @@ function renderAutoPage() {
           <span>${busy ? '当前有任务执行中…' : '提交云端成绩'}</span>
         </button>
         <div style="font-size:var(--text-xs); color:var(--ink-3); line-height:1.5;">
-          点击提交后会弹出最终确认窗口，确认后才会向 e听说官方服务端写入答题记录与总成绩。
+          点击提交后会弹出最终确认窗口，确认后才会向易听说官方服务端写入答题记录与总成绩。
         </div>
       </aside>
     </div>
@@ -7053,7 +7053,7 @@ function renderAutoPage() {
 
     const res = await openConfirmDialog({
       title: '确认执行自动完成并提交云端？',
-      desc: '此操作会以当前登录账号真实向 e听说官方服务端上报逐题作答和总成绩，提交后不可撤销；如登录态过期可能会触发顶号重连。',
+      desc: '此操作会以当前登录账号真实向易听说官方服务端上报逐题作答和总成绩，提交后不可撤销；如登录态过期可能会触发顶号重连。',
       summaryRows,
       confirmText: '确认真实提交',
       danger: true,

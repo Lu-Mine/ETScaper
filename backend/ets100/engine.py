@@ -165,7 +165,7 @@ class AutoCompleteEngine:
         token = self.state.token
         parent_id = self.state.parent_account_id
         if not token:
-            raise AutoCompleteError("尚未登录 e 听说账号")
+            raise AutoCompleteError("尚未登录易听说账号")
         if not parent_id:
             raise AutoCompleteError("尚未获取 parent_account_id（请先登录）")
         return Session(token=token, parent_id=parent_id)
@@ -188,7 +188,7 @@ class AutoCompleteEngine:
                     self.state.phone, self.state.password, self.state.device_code
                 )
             except Ets100Error as exc:
-                raise AutoCompleteError(f"E听说登录已过期，请重新登录后再试（{exc}）") from exc
+                raise AutoCompleteError(f"易听说登录已过期，请重新登录后再试（{exc}）") from exc
             session.token = token
             self.state.token = token
             self.state.save(self.state_path)

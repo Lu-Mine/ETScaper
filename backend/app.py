@@ -1,4 +1,4 @@
-"""e听说自动完成 —— 本地 Web 控制台后端。
+"""易听说自动完成 —— 本地 Web 控制台后端。
 
 启动：python -m uvicorn app:app --host 127.0.0.1 --port 8760
 
@@ -321,7 +321,7 @@ def _verify_oidc_jwt(token_str: str, expected_typ: str | None = None) -> dict[st
         issuer=expected_issuer,
     )
 
-app = FastAPI(title="e听说自动完成")
+app = FastAPI(title="易听说自动完成")
 
 # 保留模块级对象以兼容原有单机测试（tests_api / tests_features）；拒绝落盘任何登录信息
 state = auth.AuthState(device_code=auth.generate_device_code())

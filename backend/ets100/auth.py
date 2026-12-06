@@ -233,7 +233,7 @@ def login_with_fallback(
     except Ets100Error as exc:
         if "60001" in str(exc) or "验证码" in str(exc):
             raise client.SmsVerificationRequired(
-                "该账号需要在畅言/e听说官方端完成一次设备绑定短信验证",
+                "该账号需要在易听说官方端完成一次设备绑定短信验证",
                 phone=phone,
                 password=password,
                 device_code=device_code,
@@ -400,7 +400,7 @@ def get_ecard_selection(
         )
 
     if not accounts:
-        raise Ets100Error("未找到任何 e 听说账号信息（ecard/list 为空）")
+        raise Ets100Error("未找到任何易听说账号信息（ecard/list 为空）")
 
     selected = select_account(accounts, manual_id, manual_switch_at) or accounts[0]
 
