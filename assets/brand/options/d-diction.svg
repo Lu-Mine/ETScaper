@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title">
-  <title id="title">ETScaper · 朗读页</title>
-  <rect width="128" height="128" rx="27" fill="#f0f3f5"/>
-  <path fill="#243758" d="M17 33q18-8 39 2v17l-6 9 6 6v24Q38 81 17 87Z"/>
-  <path fill="#2863e9" d="M63 37q17-13 47-12v57q-23-1-47 15V75l-6-10 11-12-5-7Z"/>
-  <path fill="#84b6ff" d="M17 93q23-7 39 3v7q-17-10-39-5Zm46 10q22-15 47-15v6q-24 0-47 16Z"/>
-  <path fill="#ffac55" d="M85 28q6-2 12-2v25l-6-3-6 7Z"/>
-</svg>

@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title">
-  <title id="title">ETScaper · 回声刻槽</title>
-  <rect width="128" height="128" rx="27" fill="#e9f2ff"/>
-  <path fill="#163c92" fill-rule="evenodd" d="M65 19c24 0 43 18 43 41 0 25-18 43-44 43H37l-16 12V67c0-27 17-48 44-48Zm-1 16c-17 0-28 13-28 31v21h28c17 0 29-11 29-27 0-14-12-25-29-25Z"/>
-  <path d="M48 75V64c0-10 6-17 16-17s17 6 17 14-6 14-15 14Z" fill="#2563eb"/>
-  <path d="m94 22 9-9 12 12-9 9Z" fill="#ff794c"/>
-</svg>

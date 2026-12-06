@@ -1,9 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#2563eb" />
-  <g transform="translate(4 4)" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M13 6.5H6a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 6 17.5h7" />
-    <path d="M4.5 12H11" />
-    <path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6" />
-    <path d="M18.4 6.6a7.8 7.8 0 0 1 0 10.8" />
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">ETScaper · 加速</title>
+  <desc id="desc">A forward-leaning cobalt E on white. Three parallel afterimages share its baseline. The magenta bar slips behind the E; the three bars are closely and evenly spaced.</desc>
+  <defs>
+    <linearGradient id="cobalt" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#3375f3"/><stop offset=".55" stop-color="#2563eb"/><stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="27" fill="white"/>
+  <g transform="translate(31 -1) skewX(-16)">
+    <rect x="11" y="88" width="5" height="13" rx="1" fill="#88bf24"/>
+    <rect x="18" y="74" width="5" height="27" rx="1.2" fill="#ff9e13"/>
+    <rect x="25" y="54" width="13" height="47" rx="1.4" fill="#ec087e"/>
+    <path fill="url(#cobalt)" d="M38 27h42l13 13v3H48v13h33v16H48v13h45v16H38a7 7 0 0 1-7-7V34a7 7 0 0 1 7-7Z"/>
+    <path fill="#91bbff" d="M80 27l13 13h-9a4 4 0 0 1-4-4Z"/>
   </g>
 </svg>
