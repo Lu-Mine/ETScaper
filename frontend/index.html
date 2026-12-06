@@ -2728,13 +2728,16 @@
     border-radius: 0;
     background: transparent;
   }
+  /* One head row: the number, 题型 and 题干 flow and wrap on the left; the 分值
+     (and an answer when the options cannot show it) plus 复制 hold the right
+     edge and never wrap — a score is never left alone on a line of its own. */
   .q-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
     margin-bottom: 6px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
   .q-head-left {
     flex: 1 1 auto;
@@ -2742,6 +2745,12 @@
     line-height: 1.4;
   }
   .q-head-left > span:not(:last-child) { margin-right: 10px; }
+  .q-head-end {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .q-num {
     display: inline-flex;
     align-items: baseline;
@@ -2763,16 +2772,18 @@
     color: var(--ink-1);
   }
   .q-pts {
+    white-space: nowrap;
     font-size: var(--text-sm);
     color: var(--ink-2);
   }
   .q-ans-inline {
+    white-space: nowrap;
     font-size: var(--text-sm);
     font-weight: 700;
     color: var(--ok);
   }
-  /* Stem flows inline right before the score: `#01 题型 题干 2 分 答案 B`,
-     wrapping like a paragraph instead of taking a block of its own. */
+  /* The stem is the only part of the head that wraps, so it keeps the full
+     reading measure instead of being squeezed beside the score. */
   .q-stem-inline {
     display: inline;
     max-width: var(--lm-measure-reading);
@@ -8129,6 +8140,9 @@ function getMergedShanghaiListening(sec, shanghai) {
   if (!shanghai) return null;
   const key = getShanghaiListeningKey(sec.name);
   if (!key) return null;
+  // Section A 是短对话，答案表里本来就是一串字母；Section B 的长对话每道题都有
+  // 自己的题干和选项，折叠成一行会把题目弄丢，所以照原样逐题展开。
+  if (key === 'SectionB') return null;
   if (!sec.items.some((q) => Boolean(getChoiceLetter(q, '')))) return null;
   const merged = formatMergedListeningAnswers(sec.items);
   const totalPoints = sec.items.reduce((sum, q) => sum + Number(q.point || 0), 0);
@@ -8654,16 +8668,23 @@ function renderQuestionCard(q) {
     </div>`;
   }
 
+  // 选择题的答案本来就标在选项上（✓ 高亮），题号行不再重复一遍“答案 B”；
+  // 只有在选项缺失或对不上字母时，才把答案写进题号行，免得答案无处可看。
+  const answerShownInOptions = options.length > 0 && letters.size > 0
+    && options.some((opt) => isOptionCorrect(opt, letters));
+
   return `<article class="q-card">
     <div class="q-head">
       <div class="q-head-left">
         <span class="q-num">#${String(q.order + 1).padStart(2, '0')}</span>
         ${subType ? `<span class="q-type">${escapeHtml(subType)}</span>` : ''}
         ${showStem ? `<span class="q-stem-inline">${escapeHtml(stemRaw)}</span>` : ''}
-        <span class="q-pts mono">${fmt(q.point)} 分</span>
-        ${q.choose ? `<span class="q-ans-inline mono">答案 ${escapeHtml(q.choose)}</span>` : ''}
       </div>
-      <button type="button" class="btn btn-sm btn-ghost" data-copy-q="${q.order}">${ICON_COPY}<span>复制</span></button>
+      <div class="q-head-end">
+        <span class="q-pts mono">${fmt(q.point)} 分</span>
+        ${q.choose && !answerShownInOptions ? `<span class="q-ans-inline mono">答案 ${escapeHtml(q.choose)}</span>` : ''}
+        <button type="button" class="btn btn-sm btn-ghost" data-copy-q="${q.order}">${ICON_COPY}<span>复制</span></button>
+      </div>
     </div>
     ${optsHtml}
     ${answerBoxHtml}
