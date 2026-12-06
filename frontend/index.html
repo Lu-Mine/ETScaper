@@ -6062,7 +6062,7 @@ function renderHomeworkHeader(hw) {
   const totalPoint = (parsedCache && parsedCache.total_score > 0 ? parsedCache.total_score : null)
     || (hw.total_point > 0 ? hw.total_point : null)
     || (hw.total_score > 0 ? hw.total_score : 0);
-  const area = (parsedCache && parsedCache.region) || hw.engine_area || '';
+  const area = displayRegion(parsedCache && parsedCache.region, hw);
   const qCount = parsedCache ? parsedCache.question_count : '';
   const headerSig = [
     hw.id, hw.name || '', hw.point ?? '', totalPoint, area, qCount, hw.end_time || '',
@@ -6121,7 +6121,7 @@ function buildPaperExportText(hw, parsed) {
   const totalPoint = (parsed && parsed.total_score > 0 ? parsed.total_score : null)
     || (hw && hw.total_point > 0 ? hw.total_point : null)
     || (hw && hw.total_score > 0 ? hw.total_score : 0);
-  const area = (parsed && parsed.region) || (hw && hw.engine_area) || '';
+  const area = displayRegion(parsed && parsed.region, hw);
   const scoreMeta = hw && hw.point !== null && hw.point !== undefined
     ? `得分 ${fmt(hw.point)}${totalPoint ? ' / ' + fmt(totalPoint) : ''} 分`
     : (totalPoint ? `满分 ${fmt(totalPoint)} 分` : '');
@@ -6562,7 +6562,7 @@ function renderAutoPage() {
   const sections = deriveAutoSections(parsed);
   const cfg = getAutoConfig(hw);
   const totalPoint = getHomeworkTotalPoint(hw, parsed);
-  const area = (parsed && parsed.region) || hw.engine_area || '';
+  const area = displayRegion(parsed && parsed.region, hw);
   const scoreBadge = hw.point !== null && hw.point !== undefined
     ? `<strong class="mono" style="color:var(--ok);">${fmt(hw.point)}${totalPoint ? ' / ' + fmt(totalPoint) : ''} 分</strong>`
     : totalPoint
@@ -8059,6 +8059,15 @@ function getSectionIcon(secName) {
   return ICON_SEC_DEFAULT;
 }
 const ICON_CHECK = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+/* 地区标签：作业列表的 engine_area 是权威地区，解析缓存里可能是旧的猜测值
+   （上海卷曾被按资源包结构猜成北京），所以先按 engine_area 定性。 */
+function displayRegion(parsedRegion, hw) {
+  const area = String((hw && hw.engine_area) || '').trim().toLowerCase();
+  if (area.includes('shanghai') || area.includes('上海')) return '上海高中';
+  if (area.includes('beijing') || area.includes('北京')) return '北京高中';
+  return String(parsedRegion || '').trim() || area;
+}
 
 function isShanghaiPaper(hw, parsed) {
   const candidates = [

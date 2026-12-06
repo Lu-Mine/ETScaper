@@ -51,11 +51,17 @@ _ST_NAMES = {
     5: "回答问题", 6: "信息转述", 7: "询问信息",
 }
 _REGION_ORDER = {
+    "上海高中": ["Section A", "Section B", "朗读句子", "朗读段落", "情景提问", "图片描述", "快速应答", "简述和回答"],
     "广东高中": ["模仿朗读", "3问5答"],
     "广东初中": ["模仿朗读", "听选信息", "回答问题", "信息转述", "询问信息", "提问"],
     "北京初中": ["听后选择", "听后回答", "听后转述", "短文朗读"],
     "北京高中": ["听后选择", "听后记录", "听后转述", "回答问题", "短文朗读"],
 }
+# 上海卷的大题名自带签名：听力按 Section A/B 编号，口语是朗读句子/朗读段落/
+# 情景提问/图片描述/快速应答/简述和回答。官方模板里出现这些名字，地区就是上海。
+_SHANGHAI_TITLE_RE = re.compile(
+    r"^\s*(section\s*[A-C]\b|朗读句子|朗读段落|情景提问|图片描述|快速应答|简述和回答)", re.I)
+_SHANGHAI_SECTION_RE = re.compile(r"^\s*section\s*[A-C]\b", re.I)
 _GENERIC_NAMES = {
     "collector.read": "朗读", "collector.word": "句子朗读",
     "collector.role": "问答",
@@ -111,6 +117,19 @@ def _clean(value: Any, *, split_pipes: bool = False) -> str:
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"\bets_th\d+\b\s*[:：.、]?[ \t]*", "", text, flags=re.I)
     return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
+def _looks_like_stem(text: str) -> bool:
+    """`xt_value` 里有时是题面、有时是整段对话原文：只认短、无说话人前缀、
+    不含多题编号的文本，剩下的宁可按没题干处理。"""
+    body = (text or "").strip()
+    if not body or len(body) > 240:
+        return False
+    if re.search(r"(^|\n)\s*[MWmw]\s*[：:]", body):
+        return False
+    if re.search(r"(^|\n)\s*\d+\s*[.、]", body):
+        return False
+    return True
 
 
 def _positive_number(value: Any) -> float | None:
@@ -343,10 +362,29 @@ def template_sections(res: dict | None) -> list[_TemplateSection]:
     return _template_sections(res)
 
 
+def _is_shanghai_sections(sections: list[_TemplateSection]) -> bool:
+    titles = [section.title or "" for section in sections]
+    if not titles:
+        return False
+    if not any(_SHANGHAI_SECTION_RE.match(title) for title in titles):
+        return False
+    return sum(1 for title in titles if _SHANGHAI_TITLE_RE.match(title)) >= 3
+
+
+def _template_region(templates: list[dict]) -> str:
+    """官方模板自己就能定性上海卷，比按资源包结构猜更可靠。"""
+    for template in templates:
+        if _is_shanghai_sections(_template_sections(template)):
+            return "上海高中"
+    return ""
+
+
 def _template_matches(region: str, sections: list[_TemplateSection]) -> bool:
     types = Counter(section.structure for section in sections)
     if not sections:
         return False
+    if region == "上海高中":
+        return _is_shanghai_sections(sections)
     if region == "北京高中":
         return bool(types["collector.fill"] or types["collector.dialogue"])
     if region == "北京初中":
@@ -483,9 +521,14 @@ def _parse_package(package: _Package, title: str, template: _TemplateSection | N
         else:
             question_text = _clean(item.get("ask") or item.get("question") or item.get("value"))
             answers = _answers(item.get("std") or item.get("answers") or item.get("answer"))
+        if not question_text and options:
+            # 音频类选择题的题干在官方资源里常常只有一个 `ets_thN` 占位符，
+            # 真正的问题文本放在 xt_value 里（"14. Why did …?"）。
+            candidate = re.sub(r"^\s*\d+\s*[.、]\s*", "", _clean(item.get("xt_value") or ""))
+            if _looks_like_stem(candidate):
+                question_text = candidate
         if not question_text:
-            # 选择题的题干在官方资源里只有 `ets_thN` 占位符，清洗后是空的。
-            # 这时要展示选项让用户能核对，绝不能拿答案字母去冒充题干。
+            # 还是没有题干时，展示选项让用户能核对，绝不能拿答案字母去冒充题干。
             if options:
                 question_text = " ".join(options)
             elif answers:
@@ -532,8 +575,9 @@ def parse_paper_dir(res_dir: str, res_json: dict | None = None) -> Paper:
     scores: list[float] = []
     chosen_res: dict | None = None
     section_counter = 0
+    template_region = _template_region(templates)
     for group in _package_groups(packages):
-        region = _region(group)
+        region = template_region or _region(group)
         regions.append(region)
         template = next((candidate for candidate in templates
                          if _template_matches(region, _template_sections(candidate))), None)

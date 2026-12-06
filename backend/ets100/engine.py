@@ -1603,6 +1603,11 @@ class AutoCompleteEngine:
             total_score = parsed.total_score
         if parsed.region:
             region = parsed.region
+        # 作业列表的 engine_area 是权威地区：上海卷即便被结构名猜成北京，
+        # 也要按上海卷呈现（大题名、Section A/B 合并、口语题型都以它为准）。
+        area = str(homework.get("engine_area") or "").strip().lower()
+        if area and ("shanghai" in area or "上海" in area) and "上海" not in str(region):
+            region = "上海高中"
 
         result = paper.Paper(
             questions=questions,
