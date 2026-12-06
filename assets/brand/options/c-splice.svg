@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">ETScaper · 剪接带</title>
+  <rect width="128" height="128" rx="27" fill="#1b3272"/>
+  <path d="M25 51 54 22h52L86 42H60L46 56Z" fill="#f2f7ff"/>
+  <path d="m25 51 19-4 60 30-20 8Z" fill="#7acbff"/>
+  <path d="m104 77-30 30H19l20-20h29l14-14Z" fill="#f2f7ff"/>
+  <path d="m25 51 19-4 6 3-10 9Z" fill="#478bea"/>
+  <path d="m82 73 22 4-11 11Z" fill="#b2e1ff"/>
+</svg>
