@@ -62,6 +62,35 @@ python tests_api.py
 | 环境变量 | 作用 | 是否必填 |
 |---|---|---|
 | `ETSCAPER_SITE_PASSWORD` | 控制台访问口令。未设置时每次启动生成随机临时口令并打印到控制台 | 可选 |
+| `XLUMI_NOTIFY_URL` | 统一通知服务地址，默认 `https://n0t1fy.xlumi.cn`；本地联调改成 `http://127.0.0.1:8787` | 可选 |
+| `XLUMI_NOTIFY_TOKEN` | 事件上报 token，与服务端 `SOURCE_TOKEN_XLUMI_APPS` 同一个值（也接受直接用后者这一变量名）。未配置时**完全不上报** | 可选 |
+| `XLUMI_NOTIFY_ENVIRONMENT` | 事件里带的环境标记，默认 `prod` | 可选 |
+| `ETSCAPER_NOTIFY_TASK_KINDS` | 收尾时上报的任务类型，默认 `auto,parse`；预解析这类后台缓存任务不推 | 可选 |
+| `ETSCAPER_NOTIFY_ACCOUNTS` | 只推这些 ETS 账号（`parent_account_id` 或手机号）的任务；为空表示不限 | 可选 |
+| `ETSCAPER_SITE_URL` | 消息里附带的站点链接，如 `https://ets.xlumi.cn`；留空则不带链接 | 可选 |
+
+#### 长任务终态上报
+
+任务状态在 `backend/app.py` 的 `_finish` 落定为 `done` / `error` 时，由 `backend/xlumi_notify.py` 往统一通知服务推一条 `task.finished` / `task.failed`，`meta` 带 `project_id`、`task_id`、`kind`、`duration_seconds`：
+
+- 投递在锁外、守护线程里发出，异常只打印一行日志，**不影响任务本身**；没配 token 时静默跳过。
+- 只推绑定过 ETS 账号的本人长任务；用户主动终止（`stopped`）、后台预解析、以及一次任务的重复收尾都不推。
+- 上报字段在客户端按白名单收口，试卷内容、正文、原始日志、凭据类字段不可能进报文。
+
+本地验证（先起通知服务，再让它自己发一条）：
+
+```powershell
+# 1) 起本地通知服务（mock 钉钉出口）
+python -m xlumi_notify serve --dev   # 在 xLumi-Notify 仓库里执行，监听 127.0.0.1:8787
+
+# 2) 在 ETScaper 里带上 token 起服务
+$env:XLUMI_NOTIFY_URL="http://127.0.0.1:8787"
+$env:XLUMI_NOTIFY_TOKEN="dev-token-xlumi-apps"
+python -m uvicorn app:app --host 127.0.0.1 --port 8760   # 在 backend/ 下执行
+
+# 3) 跑一次「解析试卷」长任务，任务收尾后通知服务应打印 task.finished 事件
+#    纯静态验证：python tests_api.py 里的 test_task_terminal_notify 覆盖了缺 token / done / failed / stopped / kind 白名单 / 账号白名单
+```
 
 写进 `backend/.env.local`（该文件已被 `.gitignore` 排除）即可，`start.bat` / `start-dev.bat` 会自动加载。
 

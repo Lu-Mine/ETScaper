@@ -1353,6 +1353,116 @@ def test_listening_strong_auto():
                 app_module.task_store.pop(tid, None)
 
 
+def test_task_terminal_notify():
+    """长任务终态上报：缺 token 静默跳过；done/error 各推一次，stopped 与后台预解析不推。"""
+    import xlumi_notify
+
+    captured: list[dict] = []
+    keys = (
+        "XLUMI_NOTIFY_TOKEN",
+        "SOURCE_TOKEN_XLUMI_APPS",
+        "ETSCAPER_NOTIFY_TASK_KINDS",
+        "ETSCAPER_NOTIFY_ACCOUNTS",
+    )
+    saved = {key: os.environ.get(key) for key in keys}
+    app_module.task_store.clear()
+    xlumi_notify.dispatch_override = captured.append
+    try:
+        os.environ.pop("XLUMI_NOTIFY_TOKEN", None)
+        os.environ.pop("SOURCE_TOKEN_XLUMI_APPS", None)
+        os.environ["ETSCAPER_NOTIFY_TASK_KINDS"] = "auto,parse"
+        os.environ.pop("ETSCAPER_NOTIFY_ACCOUNTS", None)
+
+        # 默认 kind 白名单不含后台预解析
+        os.environ.pop("ETSCAPER_NOTIFY_TASK_KINDS", None)
+        assert xlumi_notify._task_kinds() == {"auto", "parse"}, xlumi_notify._task_kinds()
+        os.environ["ETSCAPER_NOTIFY_TASK_KINDS"] = "auto,parse"
+
+        # 1) 没配 token：完全静默，不出事件也不抛错
+        silent = app_module._new_task(
+            "auto", {"id": "9101", "name": "静默任务"}, account_key="acct-1"
+        )
+        app_module._finish(silent, "done", progress=100)
+        assert captured == [], captured
+
+        # 2) 配了 token：done → task.finished，meta 带 project_id / task_id / duration_seconds
+        os.environ["XLUMI_NOTIFY_TOKEN"] = "test-token"
+        done_id = app_module._new_task(
+            "auto", {"id": "9102", "name": "自动完成 A"}, account_key="acct-1"
+        )
+        app_module.task_store[done_id]["started_at"] = time.time() - 95
+        app_module._finish(done_id, "done", progress=100, label="提交完成")
+        assert len(captured) == 1, captured
+        event = captured[0]
+        assert event["event_type"] == "task.finished", event
+        assert set(event) <= xlumi_notify._ALLOWED_KEYS, event
+        assert not (set(event) & xlumi_notify._FORBIDDEN_KEYS), event
+        assert not (set(event.get("meta") or {}) & xlumi_notify._FORBIDDEN_KEYS), event
+        assert event["meta"]["project_id"] == "etscaper"
+        assert event["meta"]["task_id"] == done_id
+        assert event["meta"]["duration_seconds"] >= 90, event["meta"]
+        assert "自动完成 A" in event["summary"] and "\n" not in event["summary"]
+        assert event["event_id"] == f"etscaper:task:{done_id}:done"
+
+        # 3) 重复收尾不再投递
+        app_module._finish(done_id, "done", progress=100)
+        assert len(captured) == 1, captured
+
+        # 4) error → task.failed，异常信息压成单行
+        fail_id = app_module._new_task(
+            "parse", {"id": "9103", "name": "解析 B"}, account_key="acct-1"
+        )
+        app_module._finish(fail_id, "error", error="boom\nline2")
+        assert len(captured) == 2, captured
+        assert captured[1]["event_type"] == "task.failed"
+        assert captured[1]["severity"] == "error"
+        assert "\n" not in captured[1]["summary"]
+
+        # 5) 用户主动终止：不推
+        stop_id = app_module._new_task(
+            "auto", {"id": "9104", "name": "取消任务"}, account_key="acct-1"
+        )
+        app_module._finish(stop_id, "stopped", label="已终止")
+        assert len(captured) == 2, captured
+
+        # 6) 不在 kind 白名单的后台预解析：不推
+        os.environ["ETSCAPER_NOTIFY_TASK_KINDS"] = "auto"
+        pre_id = app_module._new_task(
+            "prefetch", {"id": "9105", "name": "预解析"}, account_key="acct-1"
+        )
+        app_module._finish(pre_id, "done", progress=100)
+        assert len(captured) == 2, captured
+
+        # 7) 归属不明确（没有绑定 ETS 账号）：不推
+        os.environ["ETSCAPER_NOTIFY_TASK_KINDS"] = "auto,parse,prefetch"
+        anon_id = app_module._new_task("auto", {"id": "9106", "name": "匿名任务"})
+        app_module._finish(anon_id, "done", progress=100)
+        assert len(captured) == 2, captured
+
+        # 8) 账号白名单生效：只推本人的
+        os.environ["ETSCAPER_NOTIFY_ACCOUNTS"] = "acct-owner"
+        other_id = app_module._new_task(
+            "auto", {"id": "9107", "name": "别人的任务"}, account_key="acct-1"
+        )
+        app_module._finish(other_id, "done", progress=100)
+        assert len(captured) == 2, captured
+        owner_id = app_module._new_task(
+            "auto", {"id": "9108", "name": "本人任务"}, account_key="acct-owner"
+        )
+        app_module._finish(owner_id, "done", progress=100)
+        assert len(captured) == 3, captured
+        assert captured[2]["meta"]["project_id"] == "etscaper"
+        print("test_task_terminal_notify OK")
+    finally:
+        xlumi_notify.dispatch_override = None
+        app_module.task_store.clear()
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def main():
     cases = [
         test_index_and_state,
@@ -1370,6 +1480,7 @@ def main():
         test_oidc_one_time_gate_and_backchannel_logout,
         test_default_ecard_highest_grade_and_manual_switch,
         test_listening_strong_auto,
+        test_task_terminal_notify,
     ]
     for case in cases:
         # 全局解析缓存跨用例存活，必须先清干净，否则「已解析/待解析」的判断会串

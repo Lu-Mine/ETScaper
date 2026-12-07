@@ -41,6 +41,7 @@ import httpx
 import jwt
 from pydantic import BaseModel
 
+import xlumi_notify
 from ets100 import auth, client, engine, scoring
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1026,7 +1027,11 @@ def _stage_callback(task_id: str):
 
 
 def _task_summary(task: dict) -> dict:
-    summary = {key: value for key, value in task.items() if key != "cancel"}
+    summary = {
+        key: value
+        for key, value in task.items()
+        if key not in ("cancel", "notified_at")
+    }
     if isinstance(summary.get("lanes"), list):
         summary["lanes"] = [dict(lane) for lane in summary["lanes"]]
     if isinstance(summary.get("detail"), dict):
@@ -1034,7 +1039,22 @@ def _task_summary(task: dict) -> dict:
     return summary
 
 
+_NOTIFY_FIELDS = (
+    "id",
+    "kind",
+    "state",
+    "homework_id",
+    "homework_name",
+    "account_key",
+    "session_id",
+    "started_at",
+    "finished_at",
+    "error",
+)
+
+
 def _finish(task_id: str, state_name: str, **fields) -> None:
+    snapshot: dict | None = None
     with _lock:
         task = task_store.get(task_id)
         if not task:
@@ -1047,6 +1067,12 @@ def _finish(task_id: str, state_name: str, **fields) -> None:
             return
         task.update(state=state_name, **fields)
         task["finished_at"] = time.time()
+        # 终态只上报一次：done/error 落定后取快照，网络投递放到锁外。
+        if state_name in ("done", "error") and not task.get("notified_at"):
+            task["notified_at"] = task["finished_at"]
+            snapshot = {key: task.get(key) for key in _NOTIFY_FIELDS}
+    if snapshot is not None:
+        xlumi_notify.report_task_terminal(snapshot)
 
 
 def _build_parsed_payload(eng: engine.AutoCompleteEngine, result: Any) -> dict:
