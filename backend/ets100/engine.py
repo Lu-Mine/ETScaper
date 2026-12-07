@@ -126,6 +126,34 @@ def _json_int(value) -> int | None:
 
 ProgressFn = Callable[[int, int, str, int, int], None]
 
+_WORK_DIR_PREFIX = "ets100_auto_"
+_WORK_DIR_TTL = 6 * 3600.0
+
+
+def _prune_stale_work_dirs(max_age: float = _WORK_DIR_TTL) -> None:
+    """任务目录只在本次解析里用得上：清掉超过 max_age 的旧目录。
+
+    正常收尾时 pkgcache 里的整包 zip 会被删掉，但解析被取消、进程被重启或
+    被 cgroup 杀掉时 finally 来不及跑，残留的 zip 里带着整份音视频素材，
+    几十个任务攒下来就是几百 MB，所以每次开工顺手扫一遍。
+    """
+    base = tempfile.gettempdir()
+    now = time.time()
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(_WORK_DIR_PREFIX):
+            continue
+        path = os.path.join(base, name)
+        try:
+            if now - os.path.getmtime(path) < max_age:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+
 
 class AutoCompleteEngine:
     def __init__(
@@ -138,7 +166,9 @@ class AutoCompleteEngine:
     ):
         self.state = state
         self.state_path = state_path
-        self.work_dir = work_dir or tempfile.mkdtemp(prefix="ets100_auto_")
+        self.work_dir = work_dir or tempfile.mkdtemp(prefix=_WORK_DIR_PREFIX)
+        if not work_dir:
+            _prune_stale_work_dirs()
         self.diagnostics: dict = {}
         self.cancel = cancel
         self.use_tts = use_tts
