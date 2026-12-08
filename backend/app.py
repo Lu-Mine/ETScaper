@@ -324,12 +324,23 @@ def _verify_oidc_jwt(token_str: str, expected_typ: str | None = None) -> dict[st
 
 app = FastAPI(title="易听说自动完成")
 
-# 2026-12-09 上海一模听说考试期间（北京时间 08:00–20:00）全站禁用 ETScaper
+# 2026-12-09 上海一模听说考试期间（北京时间 08:00–20:00）全站禁用 ETScaper（管理员例外）
 _CST = timezone(timedelta(hours=8))
 EXAM_BLACKOUT_START = datetime(2026, 12, 9, 8, 0, 0, tzinfo=_CST)
 EXAM_BLACKOUT_END = datetime(2026, 12, 9, 20, 0, 0, tzinfo=_CST)
 EXAM_GUIDE_URL = "https://xlumi.cn/share/wishets35"
-_BLACKOUT_ALLOWED_PATHS = frozenset({"/", "/icon.svg", "/favicon.svg", "/healthz", "/api/state"})
+_BLACKOUT_ALLOWED_PATHS = frozenset({
+    "/",
+    "/icon.svg",
+    "/favicon.svg",
+    "/healthz",
+    "/api/state",
+    "/api/oidc/login",
+    _OIDC_CALLBACK_PATH,
+    "/api/oidc/claim",
+    "/api/oidc/logout",
+    "/api/site-logout",
+})
 
 
 def _is_exam_blackout(now: datetime | None = None) -> bool:
@@ -337,21 +348,39 @@ def _is_exam_blackout(now: datetime | None = None) -> bool:
     return EXAM_BLACKOUT_START <= cur < EXAM_BLACKOUT_END
 
 
+def _blackout_bypass_subs() -> set[str]:
+    raw = os.environ.get("ETSCAPER_BLACKOUT_BYPASS_SUBS") or ""
+    return {s.strip() for s in raw.split(",") if s.strip()}
+
+
+def _is_blackout_bypass(sess: Any) -> bool:
+    user = getattr(sess, "oidc_user", None)
+    if not isinstance(user, dict):
+        return False
+    sub = str(user.get("sub") or "").strip()
+    role = str(user.get("role") or "").strip().upper()
+    if role == "ADMIN":
+        return True
+    return bool(sub and sub in _blackout_bypass_subs())
+
+
 @app.middleware("http")
 async def _exam_blackout_guard(request: Request, call_next):
     if _is_exam_blackout() and request.url.path not in _BLACKOUT_ALLOWED_PATHS:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "detail": (
-                    "2026.12.09 08:00–20:00 一模听说考试期间 ETScaper 暂停服务，20:00 后自动恢复。"
-                    f"考前速通请前往 {EXAM_GUIDE_URL}"
-                ),
-                "exam_blackout": True,
-                "guide_url": EXAM_GUIDE_URL,
-            },
-            headers={"Cache-Control": "no-store"},
-        )
+        sess = _resolve_session(request, None)
+        if not _is_blackout_bypass(sess):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": (
+                        "2026.12.09 08:00–20:00 一模听说考试期间 ETScaper 暂停服务，20:00 后自动恢复。"
+                        f"考前速通请前往 {EXAM_GUIDE_URL}"
+                    ),
+                    "exam_blackout": True,
+                    "guide_url": EXAM_GUIDE_URL,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
     return await call_next(request)
 
 # 保留模块级对象以兼容原有单机测试（tests_api / tests_features）；拒绝落盘任何登录信息
@@ -1754,6 +1783,7 @@ def api_oidc_callback(
                 or ""
             ),
             "email": userinfo.get("email") or claims.get("email") or "",
+            "role": str(userinfo.get("role") or claims.get("role") or "").strip(),
             "picture": picture,
             "verified_at": time.time(),
         }
@@ -1961,7 +1991,7 @@ def frontend_icon() -> FileResponse:
 def api_state(request: Request = None, response: Response = None) -> dict:
     """只读本地会话状态与缓存，不发起任何云端请求。"""
     sess = _resolve_session(request, response)
-    blackout = _is_exam_blackout()
+    blackout = _is_exam_blackout() and not _is_blackout_bypass(sess)
     oidc_req = _oidc_enabled()
     oidc_auth = False if blackout else bool(sess.oidc_user)
     site_auth = False if blackout else (oidc_auth if oidc_req else bool(sess.site_authenticated or sess.state.token))
