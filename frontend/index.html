@@ -2482,6 +2482,8 @@
     border: none;
     border-radius: 0;
     background: transparent;
+    /* 防止吸顶头部收起/展开时浏览器 Scroll Anchoring 反向回扣 scrollY 导致临界点振荡 */
+    overflow-anchor: none;
   }
   /* Canvas, not white: the header is the page, not a slab floating on it */
   .hw-sticky-head {
@@ -3611,46 +3613,36 @@
     .main-col { padding: 10px 0 0 0; }
 
     /* 手机上试卷信息同样吸顶，滚动后压成一条：文字降档变小，三个按钮收成
-       大图标方块挪到右侧，纵向占满“试卷名 + 下面一行信息”的高度。每个变化
-       都是可过渡的属性，位移由脚本补一段位移补间（syncHwHeadCompact）。 */
+       大图标方块挪到右侧。布局直接切到干净终态（不让字号/列宽/文字宽度在
+       过渡期间反复重排或折行），位移交给 syncHwHeadCompact 做纯合成层 FLIP。 */
     .hw-sticky-head { position: sticky; }
     .hw-bar {
       grid-template-columns: minmax(0, 1fr);
       align-items: start;
       gap: 10px;
       padding: 14px 0 12px;
-      transition: padding var(--lm-dur-2) var(--lm-ease-out),
-                  gap var(--lm-dur-2) var(--lm-ease-out);
     }
     .hw-title {
       font-size: 1.1875rem;
-      transition: font-size var(--lm-dur-2) var(--lm-ease-out);
     }
     .hw-summary-meta {
       margin-top: 6px;
       gap: 6px;
-      transition: margin-top var(--lm-dur-2) var(--lm-ease-out),
-                  font-size var(--lm-dur-2) var(--lm-ease-out);
     }
-    .hw-actions { gap: 8px; }
+    .hw-actions {
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
     .hw-actions .btn {
       flex: 1 1 0;
       min-width: 0;
       min-height: 42px;
       padding: 0 10px;
-      transition: flex-grow var(--lm-dur-2) var(--lm-ease-out),
-                  flex-basis var(--lm-dur-2) var(--lm-ease-out),
-                  min-height var(--lm-dur-2) var(--lm-ease-out),
-                  padding var(--lm-dur-2) var(--lm-ease-out),
-                  border-radius var(--lm-dur-2) var(--lm-ease-out),
-                  gap var(--lm-dur-2) var(--lm-ease-out);
     }
     .hw-actions .btn > span {
-      max-width: 12ch;
       overflow: hidden;
       white-space: nowrap;
-      transition: max-width var(--lm-dur-2) var(--lm-ease-out),
-                  opacity var(--lm-dur-2) var(--lm-ease-out);
+      text-overflow: ellipsis;
     }
     .hw-sticky-head.is-pinned .hw-bar {
       grid-template-columns: minmax(0, 1fr) auto;
@@ -3668,11 +3660,13 @@
     }
     .hw-sticky-head.is-pinned .hw-actions {
       gap: 6px;
-      align-self: stretch;
-      align-items: stretch;
+      align-self: center;
+      align-items: center;
     }
     .hw-sticky-head.is-pinned .hw-actions .btn {
       flex: 0 0 46px;
+      width: 46px;
+      height: 46px;
       min-height: 46px;
       padding: 0;
       justify-content: center;
@@ -3680,7 +3674,7 @@
       border-radius: var(--lm-radius-md);
     }
     .hw-sticky-head.is-pinned .hw-actions .btn .icon { width: 19px; height: 19px; }
-    .hw-sticky-head.is-pinned .hw-actions .btn > span { max-width: 0; opacity: 0; }
+    .hw-sticky-head.is-pinned .hw-actions .btn > span,
     .hw-sticky-head.is-pinned .hw-actions .entry-arrow { display: none; }
 
     /* 标签栏：铺满屏宽后可横滑，别再挤成一个个窄条 */
@@ -6197,7 +6191,7 @@ function renderHomeworkHeader(hw) {
   }
 
   $('btnParse').disabled = busy;
-  syncHwHeadCompact();
+  syncHwHeadCompact(true);
 }
 
 function buildPaperExportText(hw, parsed) {
@@ -8968,42 +8962,81 @@ function syncStickyObservers() {
 }
 
 /* 试卷信息吸顶后压成一条：桌面端只是试卷名收成一行，窄屏会把文字降档、按钮
-   收成大图标挪到右侧。位移没法靠 CSS 过渡（换了一行），切换那一刻按新旧位置
-   补一段位移补间，尺寸和字号交给 CSS 过渡，两边同时走完就是一次完整的收起。 */
+   收成大图标挪到右侧。切换时 DOM 一次性进入干净终态并同步吸顶偏移，每个可见
+   按钮用纯合成层 FLIP 从旧位置滑向新位置，避免过渡期重排、折行或滚动振荡。 */
 let hwHeadPinned = false;
+let hwHeadAnims = [];
 
-function syncHwHeadCompact() {
+function cancelHwHeadAnims() {
+  if (!hwHeadAnims.length) return;
+  const list = hwHeadAnims;
+  hwHeadAnims = [];
+  list.forEach((anim) => {
+    try { anim.cancel(); } catch (_) {}
+  });
+}
+
+function syncHwHeadCompact(instant = false) {
   const head = $('hwStickyHead');
   if (!head) return;
   // The header sits directly under the topbar, so any scroll pins it
   const stickyHead = getComputedStyle(head).position === 'sticky'
     && head.getBoundingClientRect().width > 0;
-  // 起止留一点余量，边界上来回蹭不会反复收放
-  const pinned = stickyHead && window.scrollY > (hwHeadPinned ? 8 : 22);
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  // 留足迟滞带并对极短页面保底，避免收起后滚动高度不足把 scrollY 顶回展开态
+  const canPin = stickyHead && (hwHeadPinned || maxScroll > 140);
+  const pinned = canPin && window.scrollY > (hwHeadPinned ? 12 : 56);
   if (pinned === hwHeadPinned) return;
 
-  const actions = head.querySelector('.hw-actions');
-  const before = actions ? actions.getBoundingClientRect() : null;
+  const btns = [...head.querySelectorAll('.hw-actions .btn')]
+    .filter((b) => !b.classList.contains('hide') && b.getBoundingClientRect().width > 0);
+  // 先采当前视觉帧位置再取消旧动画，确保中途反向滑动时可无缝打断折返
+  const beforeMap = !instant ? new Map(btns.map((b) => [b, b.getBoundingClientRect()])) : null;
+  cancelHwHeadAnims();
+
   hwHeadPinned = pinned;
   head.classList.toggle('is-pinned', pinned);
-  if (!actions || !before) return;
+  updateStickyOffsets();
 
-  const after = actions.getBoundingClientRect();
-  const dx = before.left - after.left;
-  const dy = before.top - after.top;
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-  if (typeof actions.animate !== 'function') return;
+  if (instant || !beforeMap || !btns.length) return;
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  actions.animate(
-    [{ transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` }, { transform: 'none' }],
-    { duration: 300, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
-  );
+
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const edgePad = 12;
+  btns.forEach((btn) => {
+    const before = beforeMap.get(btn);
+    if (!before || typeof btn.animate !== 'function') return;
+    const after = btn.getBoundingClientRect();
+    if (after.width <= 0) return;
+    let dx = (before.left + before.width / 2) - (after.left + after.width / 2);
+    if (vw > edgePad * 2 + after.width) {
+      const minDx = edgePad - after.left;
+      const maxDx = (vw - edgePad - after.width) - after.left;
+      dx = Math.max(minDx, Math.min(maxDx, dx));
+    }
+    const dy = (before.top + before.height / 2) - (after.top + after.height / 2);
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    const anim = btn.animate(
+      [
+        { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(0.94)`, opacity: 0.84 },
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+    );
+    hwHeadAnims.push(anim);
+    const cleanup = () => {
+      const idx = hwHeadAnims.indexOf(anim);
+      if (idx !== -1) hwHeadAnims.splice(idx, 1);
+    };
+    anim.addEventListener('finish', cleanup, { once: true });
+    anim.addEventListener('cancel', cleanup, { once: true });
+  });
 }
 
 syncStickyObservers();
 window.addEventListener('resize', () => {
   updateStickyOffsets();
-  syncHwHeadCompact();
+  syncHwHeadCompact(true);
   syncAllSegGliders(true);
   syncTabGlider(true);
   observeTabsTargets();
