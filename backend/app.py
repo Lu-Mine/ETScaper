@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import functools
 import hashlib
 import hmac
@@ -323,6 +323,36 @@ def _verify_oidc_jwt(token_str: str, expected_typ: str | None = None) -> dict[st
     )
 
 app = FastAPI(title="易听说自动完成")
+
+# 2026-12-09 上海一模听说考试期间（北京时间 08:00–20:00）全站禁用 ETScaper
+_CST = timezone(timedelta(hours=8))
+EXAM_BLACKOUT_START = datetime(2026, 12, 9, 8, 0, 0, tzinfo=_CST)
+EXAM_BLACKOUT_END = datetime(2026, 12, 9, 20, 0, 0, tzinfo=_CST)
+EXAM_GUIDE_URL = "https://xlumi.cn/share/wishets35"
+_BLACKOUT_ALLOWED_PATHS = frozenset({"/", "/icon.svg", "/favicon.svg", "/healthz", "/api/state"})
+
+
+def _is_exam_blackout(now: datetime | None = None) -> bool:
+    cur = now.astimezone(_CST) if now is not None else datetime.now(_CST)
+    return EXAM_BLACKOUT_START <= cur < EXAM_BLACKOUT_END
+
+
+@app.middleware("http")
+async def _exam_blackout_guard(request: Request, call_next):
+    if _is_exam_blackout() and request.url.path not in _BLACKOUT_ALLOWED_PATHS:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    "2026.12.09 08:00–20:00 一模听说考试期间 ETScaper 暂停服务，20:00 后自动恢复。"
+                    f"考前速通请前往 {EXAM_GUIDE_URL}"
+                ),
+                "exam_blackout": True,
+                "guide_url": EXAM_GUIDE_URL,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    return await call_next(request)
 
 # 保留模块级对象以兼容原有单机测试（tests_api / tests_features）；拒绝落盘任何登录信息
 state = auth.AuthState(device_code=auth.generate_device_code())
@@ -1931,10 +1961,11 @@ def frontend_icon() -> FileResponse:
 def api_state(request: Request = None, response: Response = None) -> dict:
     """只读本地会话状态与缓存，不发起任何云端请求。"""
     sess = _resolve_session(request, response)
+    blackout = _is_exam_blackout()
     oidc_req = _oidc_enabled()
-    oidc_auth = bool(sess.oidc_user)
-    site_auth = oidc_auth if oidc_req else bool(sess.site_authenticated or sess.state.token)
-    ets_logged_in = bool(sess.state.token and sess.state.parent_account_id)
+    oidc_auth = False if blackout else bool(sess.oidc_user)
+    site_auth = False if blackout else (oidc_auth if oidc_req else bool(sess.site_authenticated or sess.state.token))
+    ets_logged_in = False if blackout else bool(sess.state.token and sess.state.parent_account_id)
 
     if not site_auth:
         return {
@@ -1942,6 +1973,7 @@ def api_state(request: Request = None, response: Response = None) -> dict:
             "oidc_authenticated": oidc_auth,
             "site_authenticated": False,
             "gate_authenticated": False,
+            "exam_blackout": blackout,
             "oidc_provider_name": _oidc_provider_name() if oidc_req else "",
             "oidc_user": None,
             "ets_bound": False,
@@ -1969,6 +2001,7 @@ def api_state(request: Request = None, response: Response = None) -> dict:
         "oidc_authenticated": oidc_auth,
         "site_authenticated": site_auth,
         "gate_authenticated": True,
+        "exam_blackout": False,
         "oidc_provider_name": _oidc_provider_name() if oidc_req else "",
         "oidc_user": sess.oidc_user,
         "ets_bound": ets_logged_in,

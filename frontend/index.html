@@ -1017,6 +1017,66 @@
     color: var(--ink-3);
     letter-spacing: 0;
   }
+  .exam-notice {
+    margin: 0 0 var(--space-5, 20px);
+    padding: 14px 16px;
+    border-radius: var(--lm-radius-md, 10px);
+    border: 1px solid color-mix(in oklab, var(--lm-accent, #2563eb) 28%, var(--lm-line, #e2e6ec));
+    background: color-mix(in oklab, var(--lm-accent, #2563eb) 6%, var(--lm-bg-subtle, #f8fafc));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .exam-notice-title {
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--lm-accent, #1d4ed8);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .exam-notice-body {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    color: var(--ink-1, #111827);
+  }
+  .exam-notice-cheer {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--ink-2, #374151);
+  }
+  .exam-notice-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    margin-top: 2px;
+    padding: 6px 12px;
+    border-radius: 7px;
+    background: var(--lm-surface, #ffffff);
+    border: 1px solid color-mix(in oklab, var(--lm-accent, #2563eb) 36%, var(--lm-line, #cbd5e1));
+    color: var(--lm-accent, #1d4ed8);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 160ms ease, border-color 160ms ease;
+  }
+  .exam-notice-link:hover {
+    background: color-mix(in oklab, var(--lm-accent, #2563eb) 10%, var(--lm-surface, #ffffff));
+    border-color: var(--lm-accent, #1d4ed8);
+  }
+  .exam-blackout-lock {
+    margin: 0 0 var(--space-4, 16px);
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--lm-bg-subtle, #f1f5f9);
+    border: 1px solid var(--lm-line, #e2e6ec);
+    font-size: 0.8125rem;
+    color: var(--ink-2, #475569);
+    line-height: 1.6;
+  }
   .login-title {
     position: relative;
     margin: 0 0 var(--space-5);
@@ -3906,6 +3966,31 @@
       </span>
     </div>
 
+    <div class="exam-notice" role="region" aria-label="一模听说公告">
+      <div class="exam-notice-title">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+        </svg>
+        <span>一模听说公告</span>
+      </div>
+      <p class="exam-notice-body">
+        <strong>2026.12.09 08:00–20:00</strong> 将暂停 ETScaper 服务，20:00 后自动恢复。考前冲刺可以直接看新整理的<strong>听说速成手册</strong>：含上海高考四题型机评红线、考场原声万能模板，以及 10 套上海真题限时模拟与 AI 批改。
+      </p>
+      <p class="exam-notice-cheer">
+        明天一模听说放平心态、滴声果断开口，祝大家全部稳稳拿高分，加油！
+      </p>
+      <a class="exam-notice-link" href="https://xlumi.cn/share/wishets35" target="_blank" rel="noopener noreferrer">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+        </svg>
+        <span>打开听说速成手册</span>
+      </a>
+    </div>
+
+    <div id="examBlackoutPanel" class="exam-blackout-lock hide" role="status">
+      当前处于 2026.12.09 08:00–20:00 一模听说暂停时段，服务将于今晚 20:00 自动恢复。
+    </div>
+
     <h2 id="gateHeading" class="login-title">验证访问权限</h2>
 
     <div id="oidcGatePanel" class="gate-panel hide">
@@ -5296,6 +5381,7 @@ async function refreshState() {
   appState.oidcAuthenticated = !!st.oidc_authenticated;
   appState.siteAuthenticated = !!st.site_authenticated;
   appState.gateAuthenticated = !!st.gate_authenticated;
+  appState.examBlackout = !!st.exam_blackout;
   appState.oidcProviderName = st.oidc_provider_name || 'SSO';
   appState.oidcUser = st.oidc_user || null;
   appState.etsBound = !!st.ets_bound;
@@ -5341,7 +5427,14 @@ async function refreshState() {
     setTaskPopoverOpen(false);
     stopPolling();
 
-    if (appState.oidcRequired) {
+    if (appState.examBlackout) {
+      $('examBlackoutPanel').classList.remove('hide');
+      $('gateHeading').classList.add('hide');
+      $('oidcGatePanel').classList.add('hide');
+      $('siteAuthForm').classList.add('hide');
+    } else if (appState.oidcRequired) {
+      $('examBlackoutPanel').classList.add('hide');
+      $('gateHeading').classList.remove('hide');
       $('oidcGatePanel').classList.remove('hide');
       $('siteAuthForm').classList.add('hide');
       const providerLabel = appState.oidcProviderName;
@@ -5357,6 +5450,8 @@ async function refreshState() {
         animateReveal($('oidcGateErr'), false);
       }
     } else {
+      $('examBlackoutPanel').classList.add('hide');
+      $('gateHeading').classList.remove('hide');
       $('oidcGatePanel').classList.add('hide');
       $('siteAuthForm').classList.remove('hide');
     }
