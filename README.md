@@ -96,9 +96,7 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8760   # 在 backend/ 下执�
 
 ## 📚 相关文档
 
-- **协议与实现细节**：[Tech.md](Tech.md)
-- **产品与设计规范**：[PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md)
-- **原生 Android 客户端方案**：[ANDROID.md](ANDROID.md)
+本项目内部设计、协议细节与开发计划统一托管于钉钉知识库「项目文档 / ETScaper」。
 
 ## 🙏 致谢
 
