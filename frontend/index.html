@@ -1018,14 +1018,19 @@
     letter-spacing: 0;
   }
   .exam-notice {
-    margin: 0 0 var(--space-5, 20px);
-    padding: 14px 16px;
-    border-radius: var(--lm-radius-md, 10px);
-    border: 1px solid color-mix(in oklab, var(--lm-accent, #2563eb) 28%, var(--lm-line, #e2e6ec));
-    background: color-mix(in oklab, var(--lm-accent, #2563eb) 6%, var(--lm-bg-subtle, #f8fafc));
+    position: relative;
+    z-index: 1;
+    box-sizing: border-box;
+    width: 100%;
+    margin: var(--space-4, 16px) 0 0;
+    padding: 16px var(--space-5, 20px) 18px;
+    border-radius: var(--lm-radius-xl);
+    border: var(--lm-hairline) solid color-mix(in oklab, var(--lm-accent, #2563eb) 26%, var(--line, #e2e6ec));
+    background: var(--bg-surface);
+    box-shadow: var(--lm-shadow-sm);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .exam-notice-title {
     font-size: 0.875rem;
@@ -1035,17 +1040,38 @@
     align-items: center;
     gap: 6px;
   }
-  .exam-notice-body {
+  .exam-notice-rows {
     margin: 0;
+    display: grid;
+    gap: 5px;
+  }
+  .exam-notice-row {
+    display: grid;
+    grid-template-columns: 4.5em minmax(0, 1fr);
+    gap: 8px;
     font-size: 0.8125rem;
-    line-height: 1.65;
+    line-height: 1.6;
+  }
+  .exam-notice-row dt {
+    color: var(--ink-3, #6b7280);
+  }
+  .exam-notice-row dd {
+    margin: 0;
     color: var(--ink-1, #111827);
+  }
+  .exam-notice-row dd strong {
+    font-weight: 650;
   }
   .exam-notice-cheer {
     margin: 0;
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--ink-2, #374151);
+  }
+  .exam-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .exam-notice-link {
     display: inline-flex;
@@ -3960,29 +3986,8 @@
       </span>
     </div>
 
-    <div class="exam-notice" role="region" aria-label="一模听说公告">
-      <div class="exam-notice-title">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
-        </svg>
-        <span>一模听说公告</span>
-      </div>
-      <p class="exam-notice-body">
-        <strong>2026.12.09 08:00–20:00</strong> 将暂停 ETScaper 服务，20:00 后自动恢复。考前冲刺可以直接看新整理的<strong>听说速成手册</strong>：含上海高考四题型机评红线、考场原声万能模板，以及 10 套上海真题限时模拟与 AI 批改。
-      </p>
-      <p class="exam-notice-cheer">
-        明天一模听说放平心态、滴声果断开口，祝大家全部稳稳拿高分，加油！
-      </p>
-      <a class="exam-notice-link" href="https://xlumi.cn/share/wishets35" target="_blank" rel="noopener noreferrer">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
-        </svg>
-        <span>打开听说速成手册</span>
-      </a>
-    </div>
-
     <div id="examBlackoutPanel" class="exam-blackout-lock hide" role="status">
-      <div>当前处于 2026.12.09 08:00–20:00 一模听说暂停时段，服务将于今晚 20:00 自动恢复。</div>
+      <div>当前处于 2027.01.11 全天春考外语听说测试暂停时段，服务将于 1 月 12 日 00:00 自动恢复。</div>
       <div style="margin-top:8px;">
         <a href="/api/oidc/login" style="font-size:0.75rem;color:var(--ink-3);text-decoration:underline;">管理员通道</a>
       </div>
@@ -4023,6 +4028,50 @@
       </div>
     </form>
   </section>
+
+  <div class="exam-notice" role="region" aria-label="春考听说提示">
+    <div class="exam-notice-title">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+      </svg>
+      <span>春考听说提示</span>
+    </div>
+    <dl class="exam-notice-rows">
+      <div class="exam-notice-row">
+        <dt>考试</dt>
+        <dd>2027.01.11 <strong>9:00 起</strong>，外语听说测试</dd>
+      </div>
+      <div class="exam-notice-row">
+        <dt>暂停</dt>
+        <dd>当天<strong>全天停止服务</strong>，1 月 12 日 00:00 恢复</dd>
+      </div>
+      <div class="exam-notice-row">
+        <dt>模拟系统</dt>
+        <dd>12.10 – 1.10 18:00 开放，每语种 5 套 × 5 次</dd>
+      </div>
+      <div class="exam-notice-row">
+        <dt>登录</dt>
+        <dd>高考报名号（27310 开头 14 位）+ 证件号后六位</dd>
+      </div>
+    </dl>
+    <p class="exam-notice-cheer">
+      考前把手册里的机评红线过一遍，考场等滴声再开口，祝大家春考听说稳稳拿分。
+    </p>
+    <div class="exam-notice-actions">
+      <a class="exam-notice-link" href="https://oralstu.shmeea.edu.cn/login" target="_blank" rel="noopener noreferrer">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+        </svg>
+        <span>前往官网模拟系统</span>
+      </a>
+      <a class="exam-notice-link" href="https://xlumi.cn/share/wishets35" target="_blank" rel="noopener noreferrer">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+        </svg>
+        <span>打开听说速成手册</span>
+      </a>
+    </div>
+  </div>
 </main>
 
 <!-- 主工作台 -->

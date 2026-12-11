@@ -324,11 +324,12 @@ def _verify_oidc_jwt(token_str: str, expected_typ: str | None = None) -> dict[st
 
 app = FastAPI(title="易听说自动完成")
 
-# 2026-12-09 上海一模听说考试期间（北京时间 08:00–20:00）全站禁用 ETScaper（管理员例外）
+# 2027-01-11 上海春考外语听说测试当天（北京时间全天）全站禁用 ETScaper（管理员例外）
 _CST = timezone(timedelta(hours=8))
-EXAM_BLACKOUT_START = datetime(2026, 12, 9, 8, 0, 0, tzinfo=_CST)
-EXAM_BLACKOUT_END = datetime(2026, 12, 9, 20, 0, 0, tzinfo=_CST)
-EXAM_GUIDE_URL = "https://xlumi.cn/share/wishets35"
+EXAM_BLACKOUT_START = datetime(2027, 1, 11, 0, 0, 0, tzinfo=_CST)
+EXAM_BLACKOUT_END = datetime(2027, 1, 12, 0, 0, 0, tzinfo=_CST)
+EXAM_GUIDE_URL = "https://oralstu.shmeea.edu.cn/login"
+EXAM_HANDBOOK_URL = "https://xlumi.cn/share/wishets35"
 _BLACKOUT_ALLOWED_PATHS = frozenset({
     "/",
     "/icon.svg",
@@ -373,11 +374,12 @@ async def _exam_blackout_guard(request: Request, call_next):
                 status_code=503,
                 content={
                     "detail": (
-                        "2026.12.09 08:00–20:00 一模听说考试期间 ETScaper 暂停服务，20:00 后自动恢复。"
-                        f"考前速通请前往 {EXAM_GUIDE_URL}"
+                        "2027.01.11 春考外语听说测试当天 ETScaper 全天暂停服务，1 月 12 日 00:00 自动恢复。"
+                        f"官方模拟练习系统 {EXAM_GUIDE_URL}；听说速成手册 {EXAM_HANDBOOK_URL}"
                     ),
                     "exam_blackout": True,
                     "guide_url": EXAM_GUIDE_URL,
+                    "handbook_url": EXAM_HANDBOOK_URL,
                 },
                 headers={"Cache-Control": "no-store"},
             )
