@@ -350,6 +350,8 @@ def _is_exam_blackout(now: datetime | None = None) -> bool:
 
 
 def _blackout_bypass_subs() -> set[str]:
+    # xLumi ID 目前不下发全局 role 声明，封控期放行以环境变量名单为唯一真相；
+    # 每应用角色声明留到 ID 的升级计划阶段再接入。
     raw = os.environ.get("ETSCAPER_BLACKOUT_BYPASS_SUBS") or ""
     return {s.strip() for s in raw.split(",") if s.strip()}
 
@@ -359,9 +361,6 @@ def _is_blackout_bypass(sess: Any) -> bool:
     if not isinstance(user, dict):
         return False
     sub = str(user.get("sub") or "").strip()
-    role = str(user.get("role") or "").strip().upper()
-    if role == "ADMIN":
-        return True
     return bool(sub and sub in _blackout_bypass_subs())
 
 
@@ -1785,7 +1784,6 @@ def api_oidc_callback(
                 or ""
             ),
             "email": userinfo.get("email") or claims.get("email") or "",
-            "role": str(userinfo.get("role") or claims.get("role") or "").strip(),
             "picture": picture,
             "verified_at": time.time(),
         }
